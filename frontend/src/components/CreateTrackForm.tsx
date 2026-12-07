@@ -133,7 +133,7 @@ export function CreateTrackForm() {
         </label>
         <p id={`${goalId}-help`} className="text-muted">
           {isLearning
-            ? "A tool, craft, or technical topic like ComfyUI image generation or Rust async. You'll get a structured roadmap to learn it from the ground up."
+            ? "A tool, framework, or technical subject like Rust async or Kubernetes. You'll get a structured roadmap to learn it from the ground up."
             : "A role, an interview loop, or one area like system design. You'll get a map of topics to work through."}
         </p>
         <textarea
@@ -145,7 +145,7 @@ export function CreateTrackForm() {
           required
           aria-invalid={goalError ? true : undefined}
           aria-describedby={`${goalId}-help ${goalId}-count${goalError ? ` ${goalId}-error` : ""}`}
-          placeholder={isLearning ? "Image generation using ComfyUI" : "Backend SDE II interviews at a product company"}
+          placeholder={isLearning ? "Machine learning fundamentals with PyTorch" : "Backend SDE II interviews at a product company"}
           className={clsx(
             "mt-2 w-full resize-y rounded-md border bg-surface px-4 py-3 text-base leading-relaxed placeholder:text-muted/70",
             goalError ? "border-failed" : "border-line focus:border-ring",
