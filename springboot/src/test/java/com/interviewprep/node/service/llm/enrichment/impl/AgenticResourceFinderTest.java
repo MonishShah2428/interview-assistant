@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.interviewprep.node.entity.ResourceLane;
 import com.interviewprep.node.entity.ResourceType;
+import com.interviewprep.node.entity.TrackType;
 import com.interviewprep.node.service.llm.enrichment.ExistingResource;
 import com.interviewprep.node.service.llm.enrichment.ProposedResource;
 import com.interviewprep.node.service.llm.enrichment.RetryableEnrichmentException;
@@ -474,6 +475,91 @@ class AgenticResourceFinderTest {
         .anySatisfy(msg -> assertThat(msg.text()).contains("Search budget reached"));
   }
 
+  @Test
+  void learningModeUsesTeachingPromptAndOpenWebPracticeSearch() {
+    StubSearchTools searchTools =
+        new StubSearchTools(
+            List.of(),
+            Map.of(
+                "open",
+                List.of(
+                    new SearchResult(
+                        "ComfyUI Official Examples",
+                        "https://comfyanonymous.github.io/ComfyUI_examples/",
+                        "Step-by-step ComfyUI workflow tutorial.")),
+                "video",
+                List.of(
+                    new SearchResult(
+                        "ComfyUI Beginner Node Tutorial",
+                        "https://www.youtube.com/watch?v=comfy123",
+                        "Hands-on walkthrough."))));
+
+    AtomicInteger round = new AtomicInteger();
+    ScriptedChatModel toolModel =
+        new ScriptedChatModel(
+            Set.of(),
+            req -> {
+              if (round.getAndIncrement() == 0) {
+                return response(
+                    AiMessage.from(
+                        List.of(
+                            toolReq("c1", "webSearch", "comfyui node graph tutorial"),
+                            toolReq("c2", "searchVideos", "comfyui beginner tutorial"),
+                            toolReq(
+                                "c3",
+                                "searchPracticeProblems",
+                                "comfyui starter workflow exercise"))),
+                    150,
+                    60);
+              }
+              int openId = findIdForTitle(req, "ComfyUI Official Examples");
+              int videoId = findIdForTitle(req, "ComfyUI Beginner Node Tutorial");
+              return response(
+                  AiMessage.from(
+                      """
+                      {"resources":[
+                        {"id":%d,"type":"docs","lane":"read"},
+                        {"id":%d,"type":"video","lane":"watch"}
+                      ]}
+                      """
+                          .formatted(openId, videoId)),
+                  400,
+                  30);
+            });
+    ScriptedChatModel structuredModel =
+        new ScriptedChatModel(
+            Set.of(Capability.RESPONSE_FORMAT_JSON_SCHEMA),
+            req -> {
+              throw new AssertionError("fallback should not be invoked");
+            });
+
+    AgenticResourceFinder finder =
+        new AgenticResourceFinder(structuredModel, toolModel, searchTools);
+
+    List<ProposedResource> resources =
+        finder.findResources(
+            11L,
+            "ComfyUI Node Graph",
+            "beginner",
+            TrackType.learning,
+            "Image generation using ComfyUI");
+
+    assertThat(resources).hasSize(2);
+    // In learning mode, searchPracticeProblems uses open web (empty domains), never LeetCode/etc.
+    assertThat(searchTools.recordedIncludeDomains)
+        .noneSatisfy(domains -> assertThat(domains).contains("leetcode.com"));
+
+    UserMessage round1User =
+        (UserMessage)
+            toolModel.requests.get(0).messages().stream()
+                .filter(UserMessage.class::isInstance)
+                .findFirst()
+                .orElseThrow();
+    assertThat(round1User.singleText())
+        .contains("Learning goal: Image generation using ComfyUI")
+        .contains("Proficiency level: beginner");
+  }
+
   private static int findIdForTitle(ChatRequest request, String title) {
     Pattern pattern = Pattern.compile("\\[(\\d+)\\] " + Pattern.quote(title));
     for (ChatMessage msg : request.messages()) {
@@ -556,6 +642,7 @@ class AgenticResourceFinderTest {
     private final Map<String, List<SearchResult>> resultsByBucket;
     final Set<String> invalidUrls = new java.util.HashSet<>();
     final AtomicInteger searchCalls = new AtomicInteger();
+    final List<List<String>> recordedIncludeDomains = new CopyOnWriteArrayList<>();
     private final Map<String, AtomicInteger> bucketCalls = new ConcurrentHashMap<>();
 
     StubSearchTools(
@@ -567,6 +654,7 @@ class AgenticResourceFinderTest {
     @Override
     public List<SearchResult> search(String query, SearchType type, List<String> includeDomains) {
       searchCalls.incrementAndGet();
+      recordedIncludeDomains.add(includeDomains == null ? List.of() : List.copyOf(includeDomains));
       String bucket =
           includeDomains == null || includeDomains.isEmpty()
               ? "open"

@@ -12,6 +12,7 @@ import com.interviewprep.node.entity.ResourceLane;
 import com.interviewprep.node.entity.ResourceType;
 import com.interviewprep.node.entity.Topic;
 import com.interviewprep.node.entity.Track;
+import com.interviewprep.node.entity.TrackType;
 import com.interviewprep.node.repository.ConceptRepository;
 import com.interviewprep.node.repository.EnrichmentJobRepository;
 import com.interviewprep.node.repository.ResourceRepository;
@@ -25,9 +26,11 @@ import com.interviewprep.node.service.dto.ResourceDetailView;
 import com.interviewprep.node.service.dto.TopicDetailView;
 import com.interviewprep.node.service.llm.LabelNormalizer;
 import com.interviewprep.node.service.llm.enrichment.ConceptGenerator;
+import com.interviewprep.node.service.llm.enrichment.LearningConceptGenerator;
 import com.interviewprep.node.service.llm.enrichment.ProposedConcept;
 import com.interviewprep.node.service.llm.enrichment.ProposedResource;
 import com.interviewprep.node.service.llm.enrichment.ResourceFinder;
+import com.interviewprep.node.service.llm.expansion.LearningTopicExpander;
 import com.interviewprep.node.service.llm.expansion.ProposedChild;
 import com.interviewprep.node.service.llm.expansion.TopicExpander;
 import com.interviewprep.node.sse.EnrichmentEventPublisher;
@@ -246,6 +249,15 @@ class NodePipelineIntegrationTest {
               : List.of();
         };
 
+    LearningTopicExpander unusedLearningExpander =
+        (goal, level, topicLabel, parentChainText, siblingLabelsText) -> {
+          throw new AssertionError("learning expander should not run for interview track");
+        };
+    LearningConceptGenerator unusedLearningConceptGen =
+        (goal, level, topicLabel, parentChainText) -> {
+          throw new AssertionError("learning concept generator should not run for interview track");
+        };
+
     ExpansionService expansionService =
         new ExpansionService(
             topicRepository,
@@ -254,6 +266,7 @@ class NodePipelineIntegrationTest {
             trackRepository,
             enrichmentJobRepository,
             expanderStub,
+            unusedLearningExpander,
             labelNormalizer,
             parentChainResolver,
             transactionManager);
@@ -265,6 +278,7 @@ class NodePipelineIntegrationTest {
             conceptRepository,
             resourceFinderStub,
             conceptGeneratorStub,
+            unusedLearningConceptGen,
             labelNormalizer,
             parentChainResolver,
             enrichmentEventPublisher,
@@ -389,6 +403,7 @@ class NodePipelineIntegrationTest {
             trackRepository,
             enrichmentJobRepository,
             dbExpanderStub,
+            unusedLearningExpander,
             labelNormalizer,
             parentChainResolver,
             transactionManager);
@@ -422,6 +437,110 @@ class NodePipelineIntegrationTest {
         .isEqualTo(systemDesignView.allocatedMinutes() + databasesView.allocatedMinutes());
 
     printTree(tree);
+  }
+
+  @Test
+  void learningTrackDispatchesToLearningExpanderConceptGeneratorAndResourceFinder() {
+    TopicExpander unusedInterviewExpander =
+        (level, topicLabel, parentChainText, siblingLabelsText) -> {
+          throw new AssertionError("interview expander should not run for learning track");
+        };
+    LearningTopicExpander learningExpander =
+        (goal, level, topicLabel, parentChainText, siblingLabelsText) -> {
+          assertThat(goal).isEqualTo("image generation using ComfyUI");
+          assertThat(level).isEqualTo("beginner");
+          return List.of(new ProposedChild("KSampler Parameters", true, 8));
+        };
+    ConceptGenerator unusedInterviewConceptGen =
+        (level, topicLabel, parentChainText) -> {
+          throw new AssertionError("interview concept generator should not run for learning track");
+        };
+    LearningConceptGenerator learningConceptGen =
+        (goal, level, topicLabel, parentChainText) -> {
+          assertThat(goal).isEqualTo("image generation using ComfyUI");
+          return List.of(new ProposedConcept("CFG Scale Tradeoffs"));
+        };
+    ResourceFinder learningResourceFinder =
+        new ResourceFinder() {
+          @Override
+          public List<ProposedResource> findResources(
+              Long topicId, String topicLabel, String level) {
+            throw new AssertionError("expected 5-arg learning resource finder overload");
+          }
+
+          @Override
+          public List<ProposedResource> findResources(
+              Long topicId,
+              String topicLabel,
+              String level,
+              TrackType trackType,
+              String trackGoal) {
+            assertThat(trackType).isEqualTo(TrackType.learning);
+            assertThat(trackGoal).isEqualTo("image generation using ComfyUI");
+            return List.of(
+                new ProposedResource(
+                    ResourceType.docs,
+                    ResourceLane.read,
+                    "ComfyUI KSampler Guide",
+                    "https://comfyanonymous.github.io/ComfyUI_examples/",
+                    null,
+                    "comfyui ksampler guide"));
+          }
+        };
+
+    ExpansionService expansionService =
+        new ExpansionService(
+            topicRepository,
+            topicEdgeRepository,
+            resourceRepository,
+            trackRepository,
+            enrichmentJobRepository,
+            unusedInterviewExpander,
+            learningExpander,
+            labelNormalizer,
+            parentChainResolver,
+            transactionManager);
+    EnrichmentService enrichmentService =
+        new EnrichmentService(
+            topicRepository,
+            resourceRepository,
+            conceptRepository,
+            learningResourceFinder,
+            unusedInterviewConceptGen,
+            learningConceptGen,
+            labelNormalizer,
+            parentChainResolver,
+            enrichmentEventPublisher,
+            executor,
+            transactionManager);
+
+    Track track =
+        trackRepository.saveAndFlush(
+            new Track(
+                1L,
+                "image generation using ComfyUI",
+                "beginner",
+                TrackType.learning,
+                null,
+                28,
+                10));
+    createdTrackId = track.getId();
+    Topic root =
+        topicRepository.saveAndFlush(
+            new Topic(track, "ComfyUI Node Graph", "comfyui node graph", true, true, 0));
+
+    ExpandTopicResponse expandResponse = expansionService.expandTopic(track.getId(), root.getId());
+    Long childId = expandResponse.children().get(0).topicId();
+    enrichmentService.enrichTopic(childId);
+
+    TopicDetailView detail = topicQueryService.getTopic(track.getId(), childId);
+    assertThat(detail.trackType()).isEqualTo(TrackType.learning);
+    assertThat(detail.concepts())
+        .extracting(ConceptView::label)
+        .containsExactly("CFG Scale Tradeoffs");
+    assertThat(detail.resources())
+        .extracting(ResourceDetailView::title)
+        .containsExactly("ComfyUI KSampler Guide");
   }
 
   private List<EnrichmentJobKind> jobKindsFor(Long topicId) {

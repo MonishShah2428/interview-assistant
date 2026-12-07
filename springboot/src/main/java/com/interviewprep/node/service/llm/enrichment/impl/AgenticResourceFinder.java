@@ -1,5 +1,6 @@
 package com.interviewprep.node.service.llm.enrichment.impl;
 
+import com.interviewprep.node.entity.TrackType;
 import com.interviewprep.node.service.llm.enrichment.ExistingResource;
 import com.interviewprep.node.service.llm.enrichment.NonRetryableEnrichmentException;
 import com.interviewprep.node.service.llm.enrichment.ProposedResource;
@@ -93,25 +94,39 @@ class AgenticResourceFinder implements ResourceFinder {
 
   @Override
   public List<ProposedResource> findResources(Long topicId, String topicLabel, String level) {
+    return findResources(topicId, topicLabel, level, TrackType.interview, null);
+  }
+
+  @Override
+  public List<ProposedResource> findResources(
+      Long topicId, String topicLabel, String level, TrackType trackType, String trackGoal) {
+    TrackType resolvedType = trackType != null ? trackType : TrackType.interview;
     List<ExistingResource> rawExisting = searchTools.existingResourcesFor(topicId);
     List<ExistingResource> existing = rawExisting == null ? List.of() : rawExisting;
     String existingSection = formatExistingSection(existing);
+    List<String> practiceDomains =
+        resolvedType == TrackType.learning ? List.of() : PRACTICE_DOMAINS;
 
-    ResourceSearchToolAdapter adapter = new ResourceSearchToolAdapter(searchTools, existing);
+    ResourceSearchToolAdapter adapter =
+        new ResourceSearchToolAdapter(searchTools, existing, practiceDomains);
     ExecutorService toolExecutor = Executors.newVirtualThreadPerTaskExecutor();
     Result<SelectedResourceList> result;
     boolean usedFallback = false;
+    String effectiveGoal =
+        (trackGoal == null || trackGoal.isBlank()) ? topicLabel : trackGoal.strip();
     try {
-      ResourceFinderAi ai =
-          AiServices.builder(ResourceFinderAi.class)
-              .chatModel(toolCallingChatModel)
-              .tools(adapter)
-              .executeToolsConcurrently(toolExecutor)
-              .maxToolCallingRoundTrips(MAX_ROUND_TRIPS)
-              .build();
-
       try {
-        result = callWithTimeout(() -> ai.find(topicLabel, level, existingSection));
+        result =
+            callWithTimeout(
+                () ->
+                    invokeResourceFinder(
+                        resolvedType,
+                        effectiveGoal,
+                        topicLabel,
+                        level,
+                        existingSection,
+                        adapter,
+                        toolExecutor));
       } catch (RuntimeException failure) {
         if (isRecoverableFinalizationFailure(failure) && adapter.hasCandidates()) {
           log.warn(
@@ -122,13 +137,16 @@ class AgenticResourceFinder implements ResourceFinder {
               adapter.candidateCount(),
               failure);
           usedFallback = true;
-          ResourceSelectorAi selector =
-              AiServices.builder(ResourceSelectorAi.class).chatModel(structuredChatModel).build();
           result =
               callWithTimeout(
                   () ->
-                      selector.select(
-                          topicLabel, level, existingSection, adapter.formatAllCandidates()));
+                      invokeFallbackSelector(
+                          resolvedType,
+                          effectiveGoal,
+                          topicLabel,
+                          level,
+                          existingSection,
+                          adapter.formatAllCandidates()));
         } else if (isMalformedToolCall(failure)) {
           throw new RetryableEnrichmentException("model made a malformed tool call", failure);
         } else {
@@ -146,6 +164,53 @@ class AgenticResourceFinder implements ResourceFinder {
 
     logSummary(topicLabel, result, adapter, proposals.size(), usedFallback);
     return proposals;
+  }
+
+  private Result<SelectedResourceList> invokeResourceFinder(
+      TrackType type,
+      String goal,
+      String topicLabel,
+      String level,
+      String existingSection,
+      ResourceSearchToolAdapter adapter,
+      ExecutorService toolExecutor) {
+    if (type == TrackType.learning) {
+      LearningResourceFinderAi ai =
+          AiServices.builder(LearningResourceFinderAi.class)
+              .chatModel(toolCallingChatModel)
+              .tools(adapter)
+              .executeToolsConcurrently(toolExecutor)
+              .maxToolCallingRoundTrips(MAX_ROUND_TRIPS)
+              .build();
+      return ai.find(goal, topicLabel, level, existingSection);
+    }
+    ResourceFinderAi ai =
+        AiServices.builder(ResourceFinderAi.class)
+            .chatModel(toolCallingChatModel)
+            .tools(adapter)
+            .executeToolsConcurrently(toolExecutor)
+            .maxToolCallingRoundTrips(MAX_ROUND_TRIPS)
+            .build();
+    return ai.find(topicLabel, level, existingSection);
+  }
+
+  private Result<SelectedResourceList> invokeFallbackSelector(
+      TrackType type,
+      String goal,
+      String topicLabel,
+      String level,
+      String existingSection,
+      String candidates) {
+    if (type == TrackType.learning) {
+      LearningResourceSelectorAi selector =
+          AiServices.builder(LearningResourceSelectorAi.class)
+              .chatModel(structuredChatModel)
+              .build();
+      return selector.select(goal, topicLabel, level, existingSection, candidates);
+    }
+    ResourceSelectorAi selector =
+        AiServices.builder(ResourceSelectorAi.class).chatModel(structuredChatModel).build();
+    return selector.select(topicLabel, level, existingSection, candidates);
   }
 
   private List<ProposedResource> hydrateAndValidate(
@@ -319,14 +384,17 @@ class AgenticResourceFinder implements ResourceFinder {
   static class ResourceSearchToolAdapter {
 
     private final SearchTools searchTools;
+    private final List<String> practiceDomains;
     private final AtomicInteger nextId = new AtomicInteger(1);
     private final AtomicInteger searchCount = new AtomicInteger(0);
     private final ConcurrentSkipListMap<Integer, Candidate> candidatesById =
         new ConcurrentSkipListMap<>();
     private final Set<String> seenUrls = ConcurrentHashMap.newKeySet();
 
-    ResourceSearchToolAdapter(SearchTools searchTools, List<ExistingResource> existing) {
+    ResourceSearchToolAdapter(
+        SearchTools searchTools, List<ExistingResource> existing, List<String> practiceDomains) {
       this.searchTools = searchTools;
+      this.practiceDomains = practiceDomains != null ? practiceDomains : List.of();
       if (existing != null) {
         for (ExistingResource r : existing) {
           if (r != null && r.url() != null && !r.url().isBlank()) {
@@ -348,10 +416,12 @@ class AgenticResourceFinder implements ResourceFinder {
       return runSearch(query, type, VIDEO_DOMAINS, MEDIA_SNIPPET_CHARS);
     }
 
-    @Tool("Search coding/interview sites for practice problems (practice lane).")
+    @Tool(
+        "Search for hands-on practice exercises, labs, projects, or coding problems (practice"
+            + " lane).")
     public String searchPracticeProblems(
         @P("natural-language query") String query, @P("AUTO, FAST, or INSTANT") SearchType type) {
-      return runSearch(query, type, PRACTICE_DOMAINS, MEDIA_SNIPPET_CHARS);
+      return runSearch(query, type, practiceDomains, MEDIA_SNIPPET_CHARS);
     }
 
     private String runSearch(

@@ -3,12 +3,18 @@ import { useNavigate } from "react-router-dom";
 import clsx from "clsx";
 import { useCreateTrack } from "../api/queries";
 import { ApiError } from "../api/client";
+import type { TrackType } from "../api/types";
 import { estimateTargetMinutes, formatDuration, formatTimeline } from "../lib/plan";
 import { Button } from "./ui";
 
 const GOAL_MAX = 500;
 const LEVEL_MAX = 50;
-const LEVELS = ["intern", "junior", "mid", "senior", "staff"];
+const INTERVIEW_LEVELS = ["intern", "junior", "mid", "senior", "staff"];
+const LEARNING_LEVELS = ["beginner", "intermediate", "advanced"];
+const TRACK_TYPES: { value: TrackType; label: string; hint: string }[] = [
+  { value: "interview", label: "Interview prep", hint: "Interview loops, roles, and CS fundamentals" },
+  { value: "learning", label: "Learning", hint: "Tools, concepts, and hands-on skills" },
+];
 const DURATION_PRESETS = [14, 28, 56, 84];
 const PACE_PRESETS = [5, 10, 15, 20];
 
@@ -28,6 +34,7 @@ export function CreateTrackForm() {
   const levelId = useId();
   const customDaysId = useId();
   const customPaceId = useId();
+  const [trackType, setTrackType] = useState<TrackType>("interview");
   const [goal, setGoal] = useState("");
   const [level, setLevel] = useState("mid");
   const [customLevel, setCustomLevel] = useState("");
@@ -37,20 +44,39 @@ export function CreateTrackForm() {
   const [customPace, setCustomPace] = useState("12");
   const [touched, setTouched] = useState(false);
 
+  const isLearning = trackType === "learning";
+  const levels = isLearning ? LEARNING_LEVELS : INTERVIEW_LEVELS;
   const effectiveLevel = (level === "other" ? customLevel : level).trim();
   const parsedDays = durationPreset === "custom" ? Number.parseInt(customDays, 10) : durationPreset;
   const parsedPace = pacePreset === "custom" ? Number.parseInt(customPace, 10) : pacePreset;
   const validDays = Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 365;
   const validPace = Number.isInteger(parsedPace) && parsedPace >= 1 && parsedPace <= 80;
 
-  const goalError = touched && !goal.trim() ? "Describe what you're preparing for." : null;
-  const levelError = touched && !effectiveLevel ? "Name the level you're aiming for." : null;
+  const goalError =
+    touched && !goal.trim()
+      ? isLearning
+        ? "Describe what you want to learn."
+        : "Describe what you're preparing for."
+      : null;
+  const levelError =
+    touched && !effectiveLevel
+      ? isLearning
+        ? "Name your current experience level."
+        : "Name the level you're aiming for."
+      : null;
   const timelineError =
     touched && (!validDays || !validPace)
       ? "Enter 1–365 days and 1–80 hours per week."
       : null;
 
   const estimatedTotal = validDays && validPace ? estimateTargetMinutes(parsedDays, parsedPace) : null;
+
+  const onTypeChange = (nextType: TrackType) => {
+    setTrackType(nextType);
+    if (level !== "other") {
+      setLevel(nextType === "learning" ? "beginner" : "mid");
+    }
+  };
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -60,6 +86,7 @@ export function CreateTrackForm() {
       {
         goal: goal.trim(),
         level: effectiveLevel,
+        type: trackType,
         durationDays: parsedDays,
         hoursPerWeek: parsedPace,
       },
@@ -69,12 +96,45 @@ export function CreateTrackForm() {
 
   return (
     <form onSubmit={onSubmit} noValidate className="grid gap-6">
+      <fieldset className="grid gap-2">
+        <legend className="mb-1 text-sm font-medium text-muted">Track type</legend>
+        <div className="flex flex-wrap gap-2">
+          {TRACK_TYPES.map((option) => (
+            <label
+              key={option.value}
+              className={clsx(
+                "flex min-h-10 cursor-pointer items-center gap-2 rounded-md border px-3.5 text-sm transition-colors duration-150",
+                "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring",
+                trackType === option.value
+                  ? "border-ring/40 bg-mark text-on-mark"
+                  : "border-line bg-surface hover:bg-surface-2",
+              )}
+            >
+              <input
+                type="radio"
+                name="trackType"
+                value={option.value}
+                checked={trackType === option.value}
+                onChange={() => onTypeChange(option.value)}
+                className="sr-only"
+              />
+              <span className="font-medium">{option.label}</span>
+            </label>
+          ))}
+        </div>
+        <p className="text-sm text-muted">
+          {TRACK_TYPES.find((option) => option.value === trackType)?.hint}
+        </p>
+      </fieldset>
+
       <div className="grid gap-2">
         <label htmlFor={goalId} className="font-serif text-[28px] leading-tight font-semibold sm:text-[34px]">
-          What are you preparing for?
+          {isLearning ? "What do you want to learn?" : "What are you preparing for?"}
         </label>
         <p id={`${goalId}-help`} className="text-muted">
-          A role, an interview loop, or one area like system design. You'll get a map of topics to work through.
+          {isLearning
+            ? "A tool, craft, or technical topic like ComfyUI image generation or Rust async. You'll get a structured roadmap to learn it from the ground up."
+            : "A role, an interview loop, or one area like system design. You'll get a map of topics to work through."}
         </p>
         <textarea
           id={goalId}
@@ -85,7 +145,7 @@ export function CreateTrackForm() {
           required
           aria-invalid={goalError ? true : undefined}
           aria-describedby={`${goalId}-help ${goalId}-count${goalError ? ` ${goalId}-error` : ""}`}
-          placeholder="Backend SDE II interviews at a product company"
+          placeholder={isLearning ? "Image generation using ComfyUI" : "Backend SDE II interviews at a product company"}
           className={clsx(
             "mt-2 w-full resize-y rounded-md border bg-surface px-4 py-3 text-base leading-relaxed placeholder:text-muted/70",
             goalError ? "border-failed" : "border-line focus:border-ring",
@@ -102,9 +162,9 @@ export function CreateTrackForm() {
       </div>
 
       <fieldset className="grid gap-3">
-        <legend className="mb-2 font-medium">Target level</legend>
+        <legend className="mb-2 font-medium">{isLearning ? "Current level" : "Target level"}</legend>
         <div className="flex flex-wrap gap-2">
-          {[...LEVELS, "other"].map((l) => (
+          {[...levels, "other"].map((l) => (
             <label
               key={l}
               className={clsx(
@@ -134,7 +194,7 @@ export function CreateTrackForm() {
               id={levelId}
               value={customLevel}
               onChange={(e) => setCustomLevel(e.target.value.slice(0, LEVEL_MAX))}
-              placeholder="New grad, principal, career switcher…"
+              placeholder={isLearning ? "Hobbyist, artist, ML engineer…" : "New grad, principal, career switcher…"}
               aria-invalid={levelError ? true : undefined}
               className={clsx(
                 "min-h-10 w-full max-w-sm rounded-md border bg-surface px-3 text-base placeholder:text-muted/70",
@@ -149,7 +209,9 @@ export function CreateTrackForm() {
           </p>
         )}
         <p className="text-sm text-muted">
-          The level shapes everything: which topics count as core, how deep they go, and what gets searched.
+          {isLearning
+            ? "Shapes depth and pacing — from foundational concepts to hands-on mastery."
+            : "The level shapes everything: which topics count as core, how deep they go, and what gets searched."}
         </p>
       </fieldset>
 

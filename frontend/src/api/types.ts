@@ -6,11 +6,13 @@ export type ResourceType = "video" | "blog" | "docs" | "book" | "problem" | "oth
 export type ResourceLane = "read" | "watch" | "practice";
 export type ConceptOrigin = "upfront" | "extracted";
 export type EnrichmentJobKind = "initial" | "resource_refresh";
+export type TrackType = "interview" | "learning";
 
 export interface TrackSummary {
   id: number;
   goal: string;
   level: string;
+  type: TrackType;
   durationDays: number | null;
   hoursPerWeek: number | null;
   targetMinutes: number | null;
@@ -36,6 +38,7 @@ export interface Track {
   id: number;
   goal: string;
   level: string;
+  type: TrackType;
   durationDays: number | null;
   hoursPerWeek: number | null;
   targetMinutes: number | null;
@@ -71,6 +74,7 @@ export interface TopicDetail {
   searchedAt: string | null;
   /** A search for this topic is queued or running, e.g. an automatic retry after a failure. */
   searchQueued: boolean;
+  trackType: TrackType;
   allocatedMinutes: number | null;
   originalAllocatedMinutes: number | null;
   startDay: number | null;

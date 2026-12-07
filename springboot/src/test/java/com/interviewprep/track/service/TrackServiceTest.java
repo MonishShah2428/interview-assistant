@@ -7,6 +7,7 @@ import com.interviewprep.node.entity.EnrichmentJob;
 import com.interviewprep.node.entity.Topic;
 import com.interviewprep.node.entity.TopicEdge;
 import com.interviewprep.node.entity.Track;
+import com.interviewprep.node.entity.TrackType;
 import com.interviewprep.node.repository.EnrichmentJobRepository;
 import com.interviewprep.node.repository.TopicEdgeRepository;
 import com.interviewprep.node.repository.TopicRepository;
@@ -16,6 +17,7 @@ import com.interviewprep.plan.StudyPlanAllocator;
 import com.interviewprep.track.service.dto.TopicNodeView;
 import com.interviewprep.track.service.dto.TrackView;
 import com.interviewprep.track.service.llm.DecomposedTopic;
+import com.interviewprep.track.service.llm.LearningTrackDecomposer;
 import com.interviewprep.track.service.llm.TrackDecomposer;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -50,15 +52,51 @@ class TrackServiceTest {
   private TrackService trackService; // real bean — getTrack never touches TrackDecomposer
 
   private TrackService trackServiceWith(TrackDecomposer stub) {
+    return trackServiceWith(
+        stub,
+        (goal, level, durationDays, hoursPerWeek, totalHours) -> {
+          throw new AssertionError("learning decomposer should not be called for interview track");
+        });
+  }
+
+  private TrackService trackServiceWith(
+      TrackDecomposer interviewStub, LearningTrackDecomposer learningStub) {
     return new TrackService(
         trackRepository,
         topicRepository,
         topicEdgeRepository,
         enrichmentJobRepository,
-        stub,
+        interviewStub,
+        learningStub,
         labelNormalizer,
         studyPlanAllocator,
         transactionManager);
+  }
+
+  @Test
+  void learningTrackDispatchesToLearningDecomposerAndPersistsType() {
+    TrackDecomposer interviewGuard =
+        (goal, level, durationDays, hoursPerWeek, totalHours) -> {
+          throw new AssertionError("interview decomposer should not be called for learning track");
+        };
+    LearningTrackDecomposer learningStub =
+        (goal, level, durationDays, hoursPerWeek, totalHours) ->
+            List.of(
+                new DecomposedTopic("Diffusion Fundamentals", 6),
+                new DecomposedTopic("ComfyUI Node Graph", 9),
+                new DecomposedTopic("ControlNet & Conditioning", 7));
+
+    TrackView track =
+        trackServiceWith(interviewGuard, learningStub)
+            .createTrack("image generation using ComfyUI", "beginner", TrackType.learning, 28, 10);
+
+    assertThat(track.type()).isEqualTo(TrackType.learning);
+    assertThat(track.roots())
+        .extracting("label")
+        .containsExactly(
+            "Diffusion Fundamentals", "ComfyUI Node Graph", "ControlNet & Conditioning");
+    assertThat(trackRepository.findById(track.id()).orElseThrow().getType())
+        .isEqualTo(TrackType.learning);
   }
 
   @Test

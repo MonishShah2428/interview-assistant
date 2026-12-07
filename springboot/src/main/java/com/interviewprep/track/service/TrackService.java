@@ -4,6 +4,7 @@ import com.interviewprep.node.entity.EnrichmentJob;
 import com.interviewprep.node.entity.Topic;
 import com.interviewprep.node.entity.TopicEdge;
 import com.interviewprep.node.entity.Track;
+import com.interviewprep.node.entity.TrackType;
 import com.interviewprep.node.repository.EnrichmentJobRepository;
 import com.interviewprep.node.repository.TopicEdgeRepository;
 import com.interviewprep.node.repository.TopicRepository;
@@ -16,6 +17,7 @@ import com.interviewprep.track.service.dto.TopicNodeView;
 import com.interviewprep.track.service.dto.TrackSummaryView;
 import com.interviewprep.track.service.dto.TrackView;
 import com.interviewprep.track.service.llm.DecomposedTopic;
+import com.interviewprep.track.service.llm.LearningTrackDecomposer;
 import com.interviewprep.track.service.llm.TrackDecomposer;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -53,6 +55,7 @@ public class TrackService {
   private final TopicEdgeRepository topicEdgeRepository;
   private final EnrichmentJobRepository enrichmentJobRepository;
   private final TrackDecomposer trackDecomposer;
+  private final LearningTrackDecomposer learningTrackDecomposer;
   private final LabelNormalizer labelNormalizer;
   private final StudyPlanAllocator studyPlanAllocator;
   private final TransactionTemplate requiredTemplate;
@@ -63,6 +66,7 @@ public class TrackService {
       TopicEdgeRepository topicEdgeRepository,
       EnrichmentJobRepository enrichmentJobRepository,
       TrackDecomposer trackDecomposer,
+      LearningTrackDecomposer learningTrackDecomposer,
       LabelNormalizer labelNormalizer,
       StudyPlanAllocator studyPlanAllocator,
       PlatformTransactionManager transactionManager) {
@@ -71,17 +75,24 @@ public class TrackService {
     this.topicEdgeRepository = topicEdgeRepository;
     this.enrichmentJobRepository = enrichmentJobRepository;
     this.trackDecomposer = trackDecomposer;
+    this.learningTrackDecomposer = learningTrackDecomposer;
     this.labelNormalizer = labelNormalizer;
     this.studyPlanAllocator = studyPlanAllocator;
     this.requiredTemplate = new TransactionTemplate(transactionManager);
   }
 
   public TrackView createTrack(String goal, String level) {
-    return createTrack(goal, level, null, null);
+    return createTrack(goal, level, null, null, null);
   }
 
   public TrackView createTrack(
       String goal, String level, Integer durationDays, Integer hoursPerWeek) {
+    return createTrack(goal, level, null, durationDays, hoursPerWeek);
+  }
+
+  public TrackView createTrack(
+      String goal, String level, TrackType type, Integer durationDays, Integer hoursPerWeek) {
+    TrackType resolvedType = type != null ? type : TrackType.interview;
     int resolvedDays = durationDays != null ? durationDays : Track.DEFAULT_DURATION_DAYS;
     int resolvedHours = hoursPerWeek != null ? hoursPerWeek : Track.DEFAULT_HOURS_PER_WEEK;
 
@@ -90,12 +101,24 @@ public class TrackService {
             status ->
                 trackRepository.saveAndFlush(
                     new Track(
-                        PLACEHOLDER_USER_ID, goal, level, null, resolvedDays, resolvedHours)));
+                        PLACEHOLDER_USER_ID,
+                        goal,
+                        level,
+                        resolvedType,
+                        null,
+                        resolvedDays,
+                        resolvedHours)));
 
     int totalHours =
         Math.max(1, StudyPlanAllocator.targetMinutes(resolvedDays, resolvedHours) / 60);
     List<DecomposedTopic> proposals = // no transaction open
-        trackDecomposer.decompose(goal, level, resolvedDays, resolvedHours, totalHours);
+        switch (resolvedType) {
+          case interview ->
+              trackDecomposer.decompose(goal, level, resolvedDays, resolvedHours, totalHours);
+          case learning ->
+              learningTrackDecomposer.decompose(
+                  goal, level, resolvedDays, resolvedHours, totalHours);
+        };
 
     List<Topic> roots = requiredTemplate.execute(status -> createRoots(track, proposals));
     TrackPlan plan = studyPlanAllocator.allocate(track, roots);
@@ -126,6 +149,7 @@ public class TrackService {
                             t.getId(),
                             t.getGoal(),
                             t.getLevel(),
+                            t.getType(),
                             t.getDurationDays(),
                             t.getHoursPerWeek(),
                             StudyPlanAllocator.targetMinutes(
@@ -165,6 +189,7 @@ public class TrackService {
         track.getId(),
         track.getGoal(),
         track.getLevel(),
+        track.getType(),
         plan.durationDays(),
         plan.hoursPerWeek(),
         plan.targetMinutes(),
@@ -250,6 +275,7 @@ public class TrackService {
         track.getId(),
         track.getGoal(),
         track.getLevel(),
+        track.getType(),
         plan.durationDays(),
         plan.hoursPerWeek(),
         plan.targetMinutes(),

@@ -180,7 +180,12 @@ export function WorkspacePage() {
             <Skeleton className="h-4 w-56" />
           )}
         </div>
-        {track && <span className="hidden shrink-0 text-sm text-muted capitalize sm:inline">{track.level}</span>}
+        {track && (
+          <span className="hidden shrink-0 text-sm text-muted sm:inline">
+            {track.type === "learning" ? "Learning · " : "Interview · "}
+            <span className="capitalize">{track.level}</span>
+          </span>
+        )}
         <ConnectionIndicator state={connection} />
         <ThemeToggle />
       </header>
@@ -308,7 +313,10 @@ function TrackOverview({
 
   return (
     <article aria-labelledby="track-title" className="pb-24">
-      <p className="text-sm text-muted capitalize">{track.level} level</p>
+      <p className="text-sm text-muted">
+        {track.type === "learning" ? "Learning" : "Interview prep"} ·{" "}
+        <span className="capitalize">{track.level}</span> level
+      </p>
       <h1 id="track-title" className="mt-1 font-serif text-[28px] leading-tight font-semibold text-balance">
         {track.goal}
       </h1>

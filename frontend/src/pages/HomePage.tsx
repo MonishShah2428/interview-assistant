@@ -53,6 +53,7 @@ export function HomePage() {
                   >
                     <span className="font-serif text-lg font-semibold group-hover:text-mark">{t.goal}</span>
                     <span className="shrink-0 text-sm text-muted">
+                      <span>{t.type === "learning" ? "Learning" : "Interview prep"}</span> ·{" "}
                       <span className="capitalize">{t.level}</span>
                       {t.targetMinutes != null && t.durationDays != null
                         ? ` · ${formatDuration(t.targetMinutes)} over ${formatTimeline(t.durationDays)}`

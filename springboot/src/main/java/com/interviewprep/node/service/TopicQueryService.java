@@ -79,6 +79,7 @@ public class TopicQueryService {
         topic.getEnrichmentStatus(),
         topic.getSearchedAt(),
         enrichmentJobRepository.hasLiveJob(topicId, EnrichmentJob.MAX_ATTEMPTS),
+        track.getType(),
         alloc.allocatedMinutes(),
         alloc.originalAllocatedMinutes(),
         alloc.startDay(),

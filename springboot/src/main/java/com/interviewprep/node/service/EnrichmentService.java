@@ -5,11 +5,14 @@ import com.interviewprep.node.entity.ConceptOrigin;
 import com.interviewprep.node.entity.EnrichmentStatus;
 import com.interviewprep.node.entity.Resource;
 import com.interviewprep.node.entity.Topic;
+import com.interviewprep.node.entity.Track;
+import com.interviewprep.node.entity.TrackType;
 import com.interviewprep.node.repository.ConceptRepository;
 import com.interviewprep.node.repository.ResourceRepository;
 import com.interviewprep.node.repository.TopicRepository;
 import com.interviewprep.node.service.llm.LabelNormalizer;
 import com.interviewprep.node.service.llm.enrichment.ConceptGenerator;
+import com.interviewprep.node.service.llm.enrichment.LearningConceptGenerator;
 import com.interviewprep.node.service.llm.enrichment.NonRetryableEnrichmentException;
 import com.interviewprep.node.service.llm.enrichment.ProposedConcept;
 import com.interviewprep.node.service.llm.enrichment.ProposedResource;
@@ -64,6 +67,7 @@ public class EnrichmentService {
   private final ConceptRepository conceptRepository;
   private final ResourceFinder resourceFinder;
   private final ConceptGenerator conceptGenerator;
+  private final LearningConceptGenerator learningConceptGenerator;
   private final LabelNormalizer labelNormalizer;
   private final ParentChainResolver parentChainResolver;
   private final EnrichmentEventPublisher enrichmentEventPublisher;
@@ -77,6 +81,7 @@ public class EnrichmentService {
       ConceptRepository conceptRepository,
       ResourceFinder resourceFinder,
       ConceptGenerator conceptGenerator,
+      LearningConceptGenerator learningConceptGenerator,
       LabelNormalizer labelNormalizer,
       ParentChainResolver parentChainResolver,
       EnrichmentEventPublisher enrichmentEventPublisher,
@@ -87,6 +92,7 @@ public class EnrichmentService {
     this.conceptRepository = conceptRepository;
     this.resourceFinder = resourceFinder;
     this.conceptGenerator = conceptGenerator;
+    this.learningConceptGenerator = learningConceptGenerator;
     this.labelNormalizer = labelNormalizer;
     this.parentChainResolver = parentChainResolver;
     this.enrichmentEventPublisher = enrichmentEventPublisher;
@@ -168,7 +174,10 @@ public class EnrichmentService {
     int appended;
     try {
       List<ProposedResource> proposals = // agent call, no transaction open
-          callWithRetry(() -> resourceFinder.findResources(topicId, ctx.topicLabel(), ctx.level()));
+          callWithRetry(
+              () ->
+                  resourceFinder.findResources(
+                      topicId, ctx.topicLabel(), ctx.level(), ctx.trackType(), ctx.trackGoal()));
 
       appended = appendNewResources(topicId, proposals);
 
@@ -222,13 +231,16 @@ public class EnrichmentService {
         topicRepository
             .findById(topicId)
             .orElseThrow(() -> new NoSuchElementException("topic not found: " + topicId));
+    Track track = topic.getTrack();
     boolean resourcesAlreadyDone = !resourceRepository.findByTopicId(topicId).isEmpty();
     boolean conceptsAlreadyDone = !conceptRepository.findByTopicId(topicId).isEmpty();
     return new EnrichmentContext(
         topicId,
-        topic.getTrack().getId(),
+        track.getId(),
+        track.getGoal(),
+        track.getType(),
         topic.getLabel(),
-        topic.getTrack().getLevel(),
+        track.getLevel(),
         parentChainResolver.resolve(topicId),
         resourcesAlreadyDone,
         conceptsAlreadyDone);
@@ -243,7 +255,12 @@ public class EnrichmentService {
             () ->
                 callWithRetry(
                     () ->
-                        resourceFinder.findResources(ctx.topicId(), ctx.topicLabel(), ctx.level())),
+                        resourceFinder.findResources(
+                            ctx.topicId(),
+                            ctx.topicLabel(),
+                            ctx.level(),
+                            ctx.trackType(),
+                            ctx.trackGoal())),
             executor)
         .handle(Outcome::fromCompletion);
   }
@@ -257,8 +274,17 @@ public class EnrichmentService {
             () ->
                 callWithRetry(
                     () ->
-                        conceptGenerator.generateConcepts(
-                            ctx.level(), ctx.topicLabel(), ctx.parentChainText())),
+                        switch (ctx.trackType()) {
+                          case interview ->
+                              conceptGenerator.generateConcepts(
+                                  ctx.level(), ctx.topicLabel(), ctx.parentChainText());
+                          case learning ->
+                              learningConceptGenerator.generateConcepts(
+                                  ctx.trackGoal(),
+                                  ctx.level(),
+                                  ctx.topicLabel(),
+                                  ctx.parentChainText());
+                        }),
             executor)
         .handle(Outcome::fromCompletion);
   }
@@ -359,6 +385,8 @@ public class EnrichmentService {
   private record EnrichmentContext(
       Long topicId,
       Long trackId,
+      String trackGoal,
+      TrackType trackType,
       String topicLabel,
       String level,
       String parentChainText,

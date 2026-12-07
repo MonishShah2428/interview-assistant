@@ -36,7 +36,11 @@ class TrackController {
   ResponseEntity<TrackView> createTrack(@Valid @RequestBody CreateTrackRequest request) {
     TrackView track =
         trackService.createTrack(
-            request.goal(), request.level(), request.durationDays(), request.hoursPerWeek());
+            request.goal(),
+            request.level(),
+            request.type(),
+            request.durationDays(),
+            request.hoursPerWeek());
     return ResponseEntity.status(HttpStatus.CREATED).body(track);
   }
 

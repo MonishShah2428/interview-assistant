@@ -2,6 +2,7 @@ package com.interviewprep.node.service.dto;
 
 import com.interviewprep.node.entity.EnrichmentStatus;
 import com.interviewprep.node.entity.ExpansionStatus;
+import com.interviewprep.node.entity.TrackType;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -20,6 +21,7 @@ public record TopicDetailView(
     OffsetDateTime searchedAt,
     /** A search for this topic is queued or running, e.g. the queue's retry after a failure. */
     boolean searchQueued,
+    TrackType trackType,
     Integer allocatedMinutes,
     Integer originalAllocatedMinutes,
     Integer startDay,

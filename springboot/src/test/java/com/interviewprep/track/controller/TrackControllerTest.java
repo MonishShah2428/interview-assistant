@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -11,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.interviewprep.node.entity.TrackType;
 import com.interviewprep.track.service.TrackService;
 import com.interviewprep.track.service.dto.TrackSummaryView;
 import com.interviewprep.track.service.dto.TrackView;
@@ -75,7 +77,7 @@ class TrackControllerTest {
 
   @Test
   void decomposerFailureReturns502() throws Exception {
-    when(trackService.createTrack(anyString(), anyString(), any(), any()))
+    when(trackService.createTrack(anyString(), anyString(), any(), any(), any()))
         .thenThrow(new TrackDecompositionException("boom"));
 
     mockMvc
@@ -88,12 +90,13 @@ class TrackControllerTest {
 
   @Test
   void validRequestReturns201() throws Exception {
-    when(trackService.createTrack(anyString(), anyString(), any(), any()))
+    when(trackService.createTrack(anyString(), anyString(), any(), any(), any()))
         .thenReturn(
             new TrackView(
                 1L,
                 "prep me for an SDE II role",
                 "mid",
+                TrackType.interview,
                 14,
                 12,
                 1440,
@@ -109,14 +112,49 @@ class TrackControllerTest {
                     "{\"goal\": \"prep me for an SDE II role\", \"level\": \"mid\","
                         + " \"durationDays\": 14, \"hoursPerWeek\": 12}"))
         .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.type").value("interview"))
         .andExpect(jsonPath("$.durationDays").value(14))
         .andExpect(jsonPath("$.targetMinutes").value(1440));
   }
 
   @Test
+  void createLearningTrackPassesLearningType() throws Exception {
+    when(trackService.createTrack(
+            eq("image generation using ComfyUI"),
+            eq("beginner"),
+            eq(TrackType.learning),
+            eq(28),
+            eq(10)))
+        .thenReturn(
+            new TrackView(
+                2L,
+                "image generation using ComfyUI",
+                "beginner",
+                TrackType.learning,
+                28,
+                10,
+                2400,
+                2400,
+                List.of(),
+                false));
+
+    mockMvc
+        .perform(
+            post("/tracks")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"goal\": \"image generation using ComfyUI\", \"level\": \"beginner\","
+                        + " \"type\": \"learning\", \"durationDays\": 28, \"hoursPerWeek\": 10}"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.type").value("learning"));
+  }
+
+  @Test
   void updateBudgetReturnsRescaledTrackAndValidatesInput() throws Exception {
     when(trackService.updateBudget(1L, 56, 15))
-        .thenReturn(new TrackView(1L, "SDE II", "mid", 56, 15, 7200, 7200, List.of(), false));
+        .thenReturn(
+            new TrackView(
+                1L, "SDE II", "mid", TrackType.interview, 56, 15, 7200, 7200, List.of(), false));
 
     mockMvc
         .perform(
@@ -154,6 +192,7 @@ class TrackControllerTest {
                     7L,
                     "prep me for an SDE II role",
                     "mid",
+                    TrackType.interview,
                     28,
                     10,
                     2400,
@@ -164,6 +203,7 @@ class TrackControllerTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[0].id").value(7))
         .andExpect(jsonPath("$[0].level").value("mid"))
+        .andExpect(jsonPath("$[0].type").value("interview"))
         .andExpect(jsonPath("$[0].targetMinutes").value(2400));
   }
 }

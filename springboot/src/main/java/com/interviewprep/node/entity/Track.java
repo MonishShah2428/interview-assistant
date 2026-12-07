@@ -2,6 +2,8 @@ package com.interviewprep.node.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -36,6 +38,10 @@ public class Track {
   @Column(nullable = false, updatable = false)
   private String level;
 
+  @Enumerated(EnumType.STRING)
+  @Column(nullable = false, updatable = false)
+  private TrackType type;
+
   @Column(name = "source_jd", updatable = false)
   private String sourceJd;
 
@@ -66,9 +72,21 @@ public class Track {
       String sourceJd,
       Integer durationDays,
       Integer hoursPerWeek) {
+    this(userId, goal, level, TrackType.interview, sourceJd, durationDays, hoursPerWeek);
+  }
+
+  public Track(
+      Long userId,
+      String goal,
+      String level,
+      TrackType type,
+      String sourceJd,
+      Integer durationDays,
+      Integer hoursPerWeek) {
     this.userId = userId;
     this.goal = goal;
     this.level = level;
+    this.type = type != null ? type : TrackType.interview;
     this.sourceJd = sourceJd;
     this.durationDays = durationDays;
     this.hoursPerWeek = hoursPerWeek;

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
-import type { Track, TopicNode } from "./types";
+import type { Track, TrackType, TopicNode } from "./types";
 
 export const keys = {
   tracks: ["tracks"] as const,
@@ -54,8 +54,13 @@ export function useTopic(trackId: number, topicId: number | null) {
 export function useCreateTrack() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { goal: string; level: string; durationDays?: number; hoursPerWeek?: number }) =>
-      api.createTrack(input),
+    mutationFn: (input: {
+      goal: string;
+      level: string;
+      type?: TrackType;
+      durationDays?: number;
+      hoursPerWeek?: number;
+    }) => api.createTrack(input),
     onSuccess: (track) => {
       qc.setQueryData(keys.track(track.id), track);
       void qc.invalidateQueries({ queryKey: keys.tracks });

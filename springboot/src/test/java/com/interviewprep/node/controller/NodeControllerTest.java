@@ -10,6 +10,7 @@ import com.interviewprep.node.entity.EnrichmentStatus;
 import com.interviewprep.node.entity.ExpansionStatus;
 import com.interviewprep.node.entity.ResourceLane;
 import com.interviewprep.node.entity.ResourceType;
+import com.interviewprep.node.entity.TrackType;
 import com.interviewprep.node.service.ExpansionService;
 import com.interviewprep.node.service.TopicQueryService;
 import com.interviewprep.node.service.dto.ConceptView;
@@ -45,6 +46,7 @@ class NodeControllerTest {
                 EnrichmentStatus.ready,
                 null,
                 false,
+                TrackType.interview,
                 240,
                 240,
                 1,
@@ -70,6 +72,7 @@ class NodeControllerTest {
         .perform(get("/tracks/1/topics/2"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.enrichmentStatus").value("ready"))
+        .andExpect(jsonPath("$.trackType").value("interview"))
         .andExpect(jsonPath("$.allocatedMinutes").value(240))
         .andExpect(jsonPath("$.budgetOwnerLabel").value("System Design"))
         .andExpect(jsonPath("$.resources[0].lane").value("read"))

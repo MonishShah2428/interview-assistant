@@ -1,4 +1,4 @@
-import type { ExpandTopicResponse, TopicDetail, Track, TrackSummary } from "./types";
+import type { ExpandTopicResponse, TopicDetail, Track, TrackSummary, TrackType } from "./types";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -33,8 +33,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   listTracks: () => request<TrackSummary[]>("/tracks"),
   getTrack: (trackId: number) => request<Track>(`/tracks/${trackId}`),
-  createTrack: (input: { goal: string; level: string; durationDays?: number; hoursPerWeek?: number }) =>
-    request<Track>("/tracks", { method: "POST", body: JSON.stringify(input) }),
+  createTrack: (input: {
+    goal: string;
+    level: string;
+    type?: TrackType;
+    durationDays?: number;
+    hoursPerWeek?: number;
+  }) => request<Track>("/tracks", { method: "POST", body: JSON.stringify(input) }),
   updateTrackBudget: (trackId: number, input: { durationDays: number; hoursPerWeek: number }) =>
     request<Track>(`/tracks/${trackId}/budget`, { method: "PATCH", body: JSON.stringify(input) }),
   getTopic: (trackId: number, topicId: number) =>

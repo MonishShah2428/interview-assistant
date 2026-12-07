@@ -1,5 +1,6 @@
 package com.interviewprep.node.service.llm.enrichment;
 
+import com.interviewprep.node.entity.TrackType;
 import java.util.List;
 
 /**
@@ -24,4 +25,9 @@ public interface ResourceFinder {
    *     SearchTools}.
    */
   List<ProposedResource> findResources(Long topicId, String topicLabel, String level);
+
+  default List<ProposedResource> findResources(
+      Long topicId, String topicLabel, String level, TrackType trackType, String trackGoal) {
+    return findResources(topicId, topicLabel, level);
+  }
 }

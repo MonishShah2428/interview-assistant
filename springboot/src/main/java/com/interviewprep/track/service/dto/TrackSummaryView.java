@@ -1,5 +1,6 @@
 package com.interviewprep.track.service.dto;
 
+import com.interviewprep.node.entity.TrackType;
 import java.time.OffsetDateTime;
 
 /**
@@ -10,6 +11,7 @@ public record TrackSummaryView(
     Long id,
     String goal,
     String level,
+    TrackType type,
     Integer durationDays,
     Integer hoursPerWeek,
     Integer targetMinutes,

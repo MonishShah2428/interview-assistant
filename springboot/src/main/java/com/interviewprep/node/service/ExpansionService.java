@@ -8,6 +8,7 @@ import com.interviewprep.node.entity.Resource;
 import com.interviewprep.node.entity.Topic;
 import com.interviewprep.node.entity.TopicEdge;
 import com.interviewprep.node.entity.Track;
+import com.interviewprep.node.entity.TrackType;
 import com.interviewprep.node.repository.EnrichmentJobRepository;
 import com.interviewprep.node.repository.ResourceRepository;
 import com.interviewprep.node.repository.TopicEdgeRepository;
@@ -17,6 +18,7 @@ import com.interviewprep.node.service.dto.ExpandTopicResponse;
 import com.interviewprep.node.service.dto.ExpandedChild;
 import com.interviewprep.node.service.dto.ResourceView;
 import com.interviewprep.node.service.llm.LabelNormalizer;
+import com.interviewprep.node.service.llm.expansion.LearningTopicExpander;
 import com.interviewprep.node.service.llm.expansion.ProposedChild;
 import com.interviewprep.node.service.llm.expansion.TopicExpander;
 import com.interviewprep.plan.StudyPlanAllocator;
@@ -49,6 +51,7 @@ public class ExpansionService {
   private final TrackRepository trackRepository;
   private final EnrichmentJobRepository enrichmentJobRepository;
   private final TopicExpander topicExpander;
+  private final LearningTopicExpander learningTopicExpander;
   private final LabelNormalizer labelNormalizer;
   private final ParentChainResolver parentChainResolver;
   private final TransactionTemplate requiredTemplate;
@@ -61,6 +64,7 @@ public class ExpansionService {
       TrackRepository trackRepository,
       EnrichmentJobRepository enrichmentJobRepository,
       TopicExpander topicExpander,
+      LearningTopicExpander learningTopicExpander,
       LabelNormalizer labelNormalizer,
       ParentChainResolver parentChainResolver,
       PlatformTransactionManager transactionManager) {
@@ -70,6 +74,7 @@ public class ExpansionService {
     this.trackRepository = trackRepository;
     this.enrichmentJobRepository = enrichmentJobRepository;
     this.topicExpander = topicExpander;
+    this.learningTopicExpander = learningTopicExpander;
     this.labelNormalizer = labelNormalizer;
     this.parentChainResolver = parentChainResolver;
     this.requiredTemplate = new TransactionTemplate(transactionManager);
@@ -95,8 +100,18 @@ public class ExpansionService {
       PromptContext ctx = requiredTemplate.execute(status -> gatherContext(topicId));
 
       List<ProposedChild> proposals = // LLM call, no transaction open
-          topicExpander.expand(
-              ctx.level(), ctx.topicLabel(), ctx.parentChainText(), ctx.siblingLabelsText());
+          switch (ctx.trackType()) {
+            case interview ->
+                topicExpander.expand(
+                    ctx.level(), ctx.topicLabel(), ctx.parentChainText(), ctx.siblingLabelsText());
+            case learning ->
+                learningTopicExpander.expand(
+                    ctx.goal(),
+                    ctx.level(),
+                    ctx.topicLabel(),
+                    ctx.parentChainText(),
+                    ctx.siblingLabelsText());
+          };
 
       List<ExpandedChild> children = resolveAndPersist(ctx.trackId(), topicId, proposals);
 
@@ -161,8 +176,9 @@ public class ExpansionService {
         topicRepository
             .findById(topicId)
             .orElseThrow(() -> new NoSuchElementException("topic not found: " + topicId));
-    Long trackId = topic.getTrack().getId();
-    String level = topic.getTrack().getLevel();
+    Track track = topic.getTrack();
+    Long trackId = track.getId();
+    String level = track.getLevel();
 
     List<TopicEdge> childEdges = topicEdgeRepository.findByIdParentTopicId(topicId);
     String siblingLabelsText =
@@ -173,7 +189,13 @@ public class ExpansionService {
                 .collect(Collectors.joining(", "));
 
     return new PromptContext(
-        trackId, level, topic.getLabel(), parentChainResolver.resolve(topicId), siblingLabelsText);
+        trackId,
+        track.getGoal(),
+        track.getType(),
+        level,
+        topic.getLabel(),
+        parentChainResolver.resolve(topicId),
+        siblingLabelsText);
   }
 
   // ---- step 4: resolve + persist each proposal ----
@@ -295,6 +317,8 @@ public class ExpansionService {
 
   private record PromptContext(
       Long trackId,
+      String goal,
+      TrackType trackType,
       String level,
       String topicLabel,
       String parentChainText,
