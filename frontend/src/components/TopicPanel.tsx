@@ -5,6 +5,7 @@ import { useTopic } from "../api/queries";
 import type { ResourceDetail, ResourceLane, TopicDetail, TopicNode } from "../api/types";
 import { ApiError } from "../api/client";
 import type { NodeInfo } from "../lib/tree";
+import { formatDayWindow, formatDuration } from "../lib/plan";
 import { domainOf, relativeTime } from "../lib/time";
 import { Button, EnrichmentLabel, Skeleton, StatusDot, topicDisplayStatus } from "./ui";
 
@@ -73,6 +74,9 @@ export function TopicPanel({
   const paths = info?.paths ?? [[]];
   const children = info?.node.children ?? [];
   const expanding = expandPending || topic.expansionStatus === "expanding";
+  const hasStudyPlan = topic.trackTargetMinutes != null;
+  const dayWindow = formatDayWindow(topic.startDay, topic.endDay);
+  const deferred = hasStudyPlan && topic.allocatedMinutes === 0 && !topic.isCore;
 
   return (
     <article aria-labelledby="topic-title" className="pb-24">
@@ -90,8 +94,32 @@ export function TopicPanel({
         <h1 id="topic-title" className="mt-1 font-serif text-[28px] leading-tight font-semibold text-balance">
           {topic.label}
         </h1>
-        {!topic.isCore && (
-          <p className="mt-2 text-sm text-muted">Optional at this level. Worth it if you have time.</p>
+        {hasStudyPlan && topic.allocatedMinutes != null ? (
+          <p className="mt-2 flex flex-wrap items-baseline gap-x-2 text-sm tabular-nums">
+            {deferred ? (
+              <span className="text-muted">
+                Deferred under current budget — optional at this level. Increase your track budget to allocate time here.
+              </span>
+            ) : (
+              <>
+                <span className="font-medium text-fg">{formatDuration(topic.allocatedMinutes)}</span>
+                {dayWindow && <span className="text-muted">· {dayWindow}</span>}
+                {topic.originalAllocatedMinutes != null &&
+                  topic.allocatedMinutes !== topic.originalAllocatedMinutes && (
+                    <span className="text-muted">
+                      (adjusted from {formatDuration(topic.originalAllocatedMinutes)} within ±10%)
+                    </span>
+                  )}
+              </>
+            )}
+          </p>
+        ) : (
+          <p className="mt-2 text-sm text-muted">
+            Created before study timelines were added — set a timeline on the track overview to allocate study time.
+          </p>
+        )}
+        {!topic.isCore && !deferred && (
+          <p className="mt-1.5 text-sm text-muted">Optional at this level. Worth it if you have time.</p>
         )}
         {paths.length > 1 && (
           <p className="mt-2 flex items-start gap-1.5 text-sm text-muted">
@@ -103,6 +131,13 @@ export function TopicPanel({
                 .map((p) => p[p.length - 1])
                 .join(", ")}
               . It's one topic, so its resources are shared.
+              {hasStudyPlan && topic.budgetOwnerLabel && topic.allocatedMinutes != null && (
+                <>
+                  {" "}
+                  Budgeted under {topic.budgetOwnerLabel} ({formatDuration(topic.allocatedMinutes)}) so it isn't
+                  counted twice.
+                </>
+              )}
             </span>
           </p>
         )}
@@ -140,7 +175,13 @@ export function TopicPanel({
       </header>
 
       {(children.length > 0 || expanding) && (
-        <Subtopics children={children} expanding={expanding && children.length === 0} onSelect={onSelect} />
+        <Subtopics
+          children={children}
+          expanding={expanding && children.length === 0}
+          hasStudyPlan={hasStudyPlan}
+          allocatedMinutes={topic.allocatedMinutes}
+          onSelect={onSelect}
+        />
       )}
 
       {!topic.isRoot && <EnrichedContent topic={topic} status={status} retrying={retrying} />}
@@ -165,16 +206,23 @@ function ExpandButton({ topic, expanding, onExpand }: { topic: TopicDetail; expa
 function Subtopics({
   children,
   expanding,
+  hasStudyPlan,
+  allocatedMinutes,
   onSelect,
 }: {
   children: TopicNode[];
   expanding: boolean;
+  hasStudyPlan: boolean;
+  allocatedMinutes: number | null;
   onSelect: (topicId: number) => void;
 }) {
   return (
     <section aria-labelledby="subtopics-heading" className="border-b border-line py-6">
-      <h2 id="subtopics-heading" className="text-sm font-semibold">
+      <h2 id="subtopics-heading" className="text-sm font-semibold tabular-nums">
         Subtopics
+        {hasStudyPlan && allocatedMinutes != null && !expanding && (
+          <span className="font-normal text-muted"> · splitting {formatDuration(allocatedMinutes)}</span>
+        )}
       </h2>
       {expanding ? (
         <div aria-hidden className="mt-3 grid gap-2.5">
@@ -186,6 +234,17 @@ function Subtopics({
         <ul className="mt-2 grid gap-x-6 sm:grid-cols-2">
           {children.map((child) => {
             const status = topicDisplayStatus(false, child.expansionStatus, child.enrichmentStatus);
+            const childWindow = formatDayWindow(child.startDay, child.endDay);
+            let budgetText: string | null = null;
+            if (hasStudyPlan) {
+              if (child.sharedReference) {
+                budgetText = child.budgetOwnerLabel ? `shared · under ${child.budgetOwnerLabel}` : "shared";
+              } else if (child.allocatedMinutes === 0) {
+                budgetText = "deferred";
+              } else if (child.allocatedMinutes != null) {
+                budgetText = `${formatDuration(child.allocatedMinutes)}${childWindow ? ` · ${childWindow}` : ""}`;
+              }
+            }
             return (
               <li key={child.id}>
                 <button
@@ -194,8 +253,13 @@ function Subtopics({
                   className="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded text-left text-[15px] hover:text-mark"
                 >
                   {status && <StatusDot status={status} label={status} />}
-                  <span className={clsx("truncate", !child.isCore && "text-muted")}>{child.label}</span>
+                  <span className={clsx("min-w-0 flex-1 truncate", !child.isCore && "text-muted")}>
+                    {child.label}
+                  </span>
                   {!child.isCore && <span className="shrink-0 text-xs text-muted">optional</span>}
+                  {budgetText && (
+                    <span className="shrink-0 text-xs text-muted tabular-nums">{budgetText}</span>
+                  )}
                 </button>
               </li>
             );

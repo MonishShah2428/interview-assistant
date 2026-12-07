@@ -19,6 +19,7 @@ import com.interviewprep.node.service.dto.ResourceView;
 import com.interviewprep.node.service.llm.LabelNormalizer;
 import com.interviewprep.node.service.llm.expansion.ProposedChild;
 import com.interviewprep.node.service.llm.expansion.TopicExpander;
+import com.interviewprep.plan.StudyPlanAllocator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -180,17 +181,20 @@ public class ExpansionService {
   private List<ExpandedChild> resolveAndPersist(
       Long trackId, Long parentTopicId, List<ProposedChild> proposals) {
     List<ExpandedChild> results = new ArrayList<>(proposals.size());
+    int position = 0;
     for (ProposedChild proposal : proposals) {
-      results.add(resolveProposal(trackId, parentTopicId, proposal));
+      results.add(resolveProposal(trackId, parentTopicId, proposal, position++));
     }
     return results;
   }
 
-  private ExpandedChild resolveProposal(Long trackId, Long parentTopicId, ProposedChild proposal) {
+  private ExpandedChild resolveProposal(
+      Long trackId, Long parentTopicId, ProposedChild proposal, int position) {
     String normalizedLabel =
         labelNormalizer.normalize(proposal.label()); // deterministic, no LLM call
 
-    ResolvedChild resolved = resolveTopicWithResources(trackId, proposal, normalizedLabel);
+    ResolvedChild resolved =
+        resolveTopicWithResources(trackId, parentTopicId, proposal, normalizedLabel, position);
 
     try {
       requiresNewTemplate.executeWithoutResult(status -> insertEdge(parentTopicId, resolved.id()));
@@ -204,7 +208,11 @@ public class ExpansionService {
   }
 
   private ResolvedChild resolveTopicWithResources(
-      Long trackId, ProposedChild proposal, String normalizedLabel) {
+      Long trackId,
+      Long parentTopicId,
+      ProposedChild proposal,
+      String normalizedLabel,
+      int position) {
     try {
       return requiresNewTemplate.execute(
           status -> {
@@ -214,13 +222,17 @@ public class ExpansionService {
                     .orElseGet(
                         () -> {
                           Track trackRef = trackRepository.getReferenceById(trackId);
+                          int weight = StudyPlanAllocator.clampWeight(proposal.weight());
                           Topic created =
                               new Topic(
                                   trackRef,
                                   proposal.label(),
                                   normalizedLabel,
                                   proposal.isCore(),
-                                  false);
+                                  false,
+                                  position,
+                                  weight,
+                                  parentTopicId);
                           topicRepository.saveAndFlush(created); // force the constraint check now
                           // Atomic with the topic row: same transaction, so a topic can never
                           // exist without a queued enrichment job. Enrichment has no latency

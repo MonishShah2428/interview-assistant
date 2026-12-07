@@ -20,5 +20,14 @@ public record TopicDetailView(
     OffsetDateTime searchedAt,
     /** A search for this topic is queued or running, e.g. the queue's retry after a failure. */
     boolean searchQueued,
+    Integer allocatedMinutes,
+    Integer originalAllocatedMinutes,
+    Integer startDay,
+    Integer endDay,
+    String budgetOwnerLabel,
+    Integer trackDurationDays,
+    Integer trackHoursPerWeek,
+    Integer trackTargetMinutes,
+    Integer trackPlannedMinutes,
     List<ResourceDetailView> resources,
     List<ConceptView> concepts) {}

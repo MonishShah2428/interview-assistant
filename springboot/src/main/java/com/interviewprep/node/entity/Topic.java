@@ -50,9 +50,20 @@ public class Topic {
   @Column(name = "is_root", nullable = false)
   private boolean isRoot;
 
-  /** Only meaningful for roots — preserves the decomposer's foundational-first output order. */
+  /** Preserves foundational-first output order for both roots and expanded children. */
   @Column(name = "position", nullable = false)
   private int position;
+
+  /** Relative study-effort weight (1-10) used by the top-down study-plan budget allocator. */
+  @Column(name = "weight", nullable = false)
+  private int weight;
+
+  /**
+   * Canonical parent topic that owns this node's study-time budget (null for roots). Secondary DAG
+   * edges reuse the topic without changing ownership so time is never double-counted.
+   */
+  @Column(name = "budget_owner_topic_id")
+  private Long budgetOwnerTopicId;
 
   @Enumerated(EnumType.STRING)
   @Column(name = "expansion_status", nullable = false)
@@ -81,12 +92,26 @@ public class Topic {
       boolean isCore,
       boolean isRoot,
       int position) {
+    this(track, label, normalizedLabel, isCore, isRoot, position, 5, null);
+  }
+
+  public Topic(
+      Track track,
+      String label,
+      String normalizedLabel,
+      boolean isCore,
+      boolean isRoot,
+      int position,
+      int weight,
+      Long budgetOwnerTopicId) {
     this.track = track;
     this.label = label;
     this.normalizedLabel = normalizedLabel;
     this.isCore = isCore;
     this.isRoot = isRoot;
     this.position = position;
+    this.weight = weight;
+    this.budgetOwnerTopicId = budgetOwnerTopicId;
     this.expansionStatus = ExpansionStatus.not_expanded;
     this.enrichmentStatus = EnrichmentStatus.pending;
     this.createdAt = OffsetDateTime.now();

@@ -13,10 +13,13 @@ public interface TopicExpander {
   @SystemMessage(
       """
       Propose direct child topics (one level deep, no grandchildren) for an interview-prep topic at
-      the given level. Scope strictly to what is interview-relevant at that level.
+      the given level. Scope strictly to what is interview-relevant at that level, ordered
+      foundational-first so sequential study days build logically.
 
-      Set isCore=true if an interviewer at this level would expect it, false if optional. Never
-      duplicate (even reworded) any existing sibling or ancestor in the parent chain.
+      Set isCore=true if an interviewer at this level would expect it, false if optional. Assign
+      each child an integer weight from 1 to 10 representing relative study effort compared to its
+      siblings. Never duplicate (even reworded) any existing sibling or ancestor in the parent
+      chain.
 
       Format labels in Title Case: no trailing punctuation, no leading articles ("the", "a"),
       singular nouns where natural, no filler qualifiers ("basics of", "introduction to").

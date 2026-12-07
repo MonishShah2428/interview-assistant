@@ -33,8 +33,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   listTracks: () => request<TrackSummary[]>("/tracks"),
   getTrack: (trackId: number) => request<Track>(`/tracks/${trackId}`),
-  createTrack: (goal: string, level: string) =>
-    request<Track>("/tracks", { method: "POST", body: JSON.stringify({ goal, level }) }),
+  createTrack: (input: { goal: string; level: string; durationDays?: number; hoursPerWeek?: number }) =>
+    request<Track>("/tracks", { method: "POST", body: JSON.stringify(input) }),
+  updateTrackBudget: (trackId: number, input: { durationDays: number; hoursPerWeek: number }) =>
+    request<Track>(`/tracks/${trackId}/budget`, { method: "PATCH", body: JSON.stringify(input) }),
   getTopic: (trackId: number, topicId: number) =>
     request<TopicDetail>(`/tracks/${trackId}/topics/${topicId}`),
   expandTopic: (trackId: number, topicId: number) =>

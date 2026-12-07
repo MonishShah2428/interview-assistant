@@ -3,16 +3,19 @@ import { useNavigate } from "react-router-dom";
 import clsx from "clsx";
 import { useCreateTrack } from "../api/queries";
 import { ApiError } from "../api/client";
+import { estimateTargetMinutes, formatDuration, formatTimeline } from "../lib/plan";
 import { Button } from "./ui";
 
 const GOAL_MAX = 500;
 const LEVEL_MAX = 50;
 const LEVELS = ["intern", "junior", "mid", "senior", "staff"];
+const DURATION_PRESETS = [14, 28, 56, 84];
+const PACE_PRESETS = [5, 10, 15, 20];
 
 function createErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 502) return "The model couldn't break this goal down. Try again, or rephrase the goal.";
-    if (error.status === 400) return "Check the goal and level: both are required, and the goal must be 500 characters or fewer.";
+    if (error.status === 400) return "Check the goal, level, and study timeline values.";
     return error.message;
   }
   return "Something went wrong creating the track. Try again.";
@@ -23,21 +26,43 @@ export function CreateTrackForm() {
   const createTrack = useCreateTrack();
   const goalId = useId();
   const levelId = useId();
+  const customDaysId = useId();
+  const customPaceId = useId();
   const [goal, setGoal] = useState("");
   const [level, setLevel] = useState("mid");
   const [customLevel, setCustomLevel] = useState("");
+  const [durationPreset, setDurationPreset] = useState<number | "custom">(28);
+  const [customDays, setCustomDays] = useState("21");
+  const [pacePreset, setPacePreset] = useState<number | "custom">(10);
+  const [customPace, setCustomPace] = useState("12");
   const [touched, setTouched] = useState(false);
 
   const effectiveLevel = (level === "other" ? customLevel : level).trim();
+  const parsedDays = durationPreset === "custom" ? Number.parseInt(customDays, 10) : durationPreset;
+  const parsedPace = pacePreset === "custom" ? Number.parseInt(customPace, 10) : pacePreset;
+  const validDays = Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 365;
+  const validPace = Number.isInteger(parsedPace) && parsedPace >= 1 && parsedPace <= 80;
+
   const goalError = touched && !goal.trim() ? "Describe what you're preparing for." : null;
   const levelError = touched && !effectiveLevel ? "Name the level you're aiming for." : null;
+  const timelineError =
+    touched && (!validDays || !validPace)
+      ? "Enter 1–365 days and 1–80 hours per week."
+      : null;
+
+  const estimatedTotal = validDays && validPace ? estimateTargetMinutes(parsedDays, parsedPace) : null;
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     setTouched(true);
-    if (!goal.trim() || !effectiveLevel) return;
+    if (!goal.trim() || !effectiveLevel || !validDays || !validPace) return;
     createTrack.mutate(
-      { goal: goal.trim(), level: effectiveLevel },
+      {
+        goal: goal.trim(),
+        level: effectiveLevel,
+        durationDays: parsedDays,
+        hoursPerWeek: parsedPace,
+      },
       { onSuccess: (track) => navigate(`/tracks/${track.id}`) },
     );
   };
@@ -125,6 +150,148 @@ export function CreateTrackForm() {
         )}
         <p className="text-sm text-muted">
           The level shapes everything: which topics count as core, how deep they go, and what gets searched.
+        </p>
+      </fieldset>
+
+      <fieldset className="grid gap-3">
+        <legend className="mb-2 font-medium">Study timeline</legend>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-2">
+            <span className="text-sm text-muted">Duration</span>
+            <div className="flex flex-wrap gap-2">
+              {DURATION_PRESETS.map((days) => (
+                <label
+                  key={days}
+                  className={clsx(
+                    "flex min-h-9 cursor-pointer items-center rounded-md border px-3 text-sm transition-colors duration-150",
+                    "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring",
+                    durationPreset === days
+                      ? "border-ring/40 bg-mark text-on-mark"
+                      : "border-line bg-surface hover:bg-surface-2",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="durationDays"
+                    value={days}
+                    checked={durationPreset === days}
+                    onChange={() => setDurationPreset(days)}
+                    className="sr-only"
+                  />
+                  {formatTimeline(days)}
+                </label>
+              ))}
+              <label
+                className={clsx(
+                  "flex min-h-9 cursor-pointer items-center rounded-md border px-3 text-sm transition-colors duration-150",
+                  "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring",
+                  durationPreset === "custom"
+                    ? "border-ring/40 bg-mark text-on-mark"
+                    : "border-line bg-surface hover:bg-surface-2",
+                )}
+              >
+                <input
+                  type="radio"
+                  name="durationDays"
+                  value="custom"
+                  checked={durationPreset === "custom"}
+                  onChange={() => setDurationPreset("custom")}
+                  className="sr-only"
+                />
+                Custom
+              </label>
+            </div>
+            {durationPreset === "custom" && (
+              <div className="flex items-center gap-2">
+                <label htmlFor={customDaysId} className="text-sm text-muted">
+                  Days
+                </label>
+                <input
+                  id={customDaysId}
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={customDays}
+                  onChange={(e) => setCustomDays(e.target.value)}
+                  className="min-h-9 w-24 rounded-md border border-line bg-surface px-3 text-sm tabular-nums focus:border-ring"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="grid gap-2">
+            <span className="text-sm text-muted">Weekly pace</span>
+            <div className="flex flex-wrap gap-2">
+              {PACE_PRESETS.map((hrs) => (
+                <label
+                  key={hrs}
+                  className={clsx(
+                    "flex min-h-9 cursor-pointer items-center rounded-md border px-3 text-sm tabular-nums transition-colors duration-150",
+                    "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring",
+                    pacePreset === hrs
+                      ? "border-ring/40 bg-mark text-on-mark"
+                      : "border-line bg-surface hover:bg-surface-2",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="hoursPerWeek"
+                    value={hrs}
+                    checked={pacePreset === hrs}
+                    onChange={() => setPacePreset(hrs)}
+                    className="sr-only"
+                  />
+                  {hrs}h/wk
+                </label>
+              ))}
+              <label
+                className={clsx(
+                  "flex min-h-9 cursor-pointer items-center rounded-md border px-3 text-sm transition-colors duration-150",
+                  "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring",
+                  pacePreset === "custom"
+                    ? "border-ring/40 bg-mark text-on-mark"
+                    : "border-line bg-surface hover:bg-surface-2",
+                )}
+              >
+                <input
+                  type="radio"
+                  name="hoursPerWeek"
+                  value="custom"
+                  checked={pacePreset === "custom"}
+                  onChange={() => setPacePreset("custom")}
+                  className="sr-only"
+                />
+                Custom
+              </label>
+            </div>
+            {pacePreset === "custom" && (
+              <div className="flex items-center gap-2">
+                <label htmlFor={customPaceId} className="text-sm text-muted">
+                  Hours/week
+                </label>
+                <input
+                  id={customPaceId}
+                  type="number"
+                  min={1}
+                  max={80}
+                  value={customPace}
+                  onChange={(e) => setCustomPace(e.target.value)}
+                  className="min-h-9 w-24 rounded-md border border-line bg-surface px-3 text-sm tabular-nums focus:border-ring"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {timelineError && (
+          <p role="alert" className="text-sm text-failed">
+            {timelineError}
+          </p>
+        )}
+        <p className="text-sm text-muted tabular-nums">
+          {estimatedTotal != null
+            ? `${formatDuration(estimatedTotal)} total across ${formatTimeline(parsedDays)} · splits automatically as you break topics down.`
+            : "Set days and weekly hours to compute your study budget."}
         </p>
       </fieldset>
 

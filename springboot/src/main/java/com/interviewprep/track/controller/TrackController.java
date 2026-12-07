@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -33,7 +34,9 @@ class TrackController {
 
   @PostMapping
   ResponseEntity<TrackView> createTrack(@Valid @RequestBody CreateTrackRequest request) {
-    TrackView track = trackService.createTrack(request.goal(), request.level());
+    TrackView track =
+        trackService.createTrack(
+            request.goal(), request.level(), request.durationDays(), request.hoursPerWeek());
     return ResponseEntity.status(HttpStatus.CREATED).body(track);
   }
 
@@ -45,6 +48,13 @@ class TrackController {
   @GetMapping("/{trackId}")
   ResponseEntity<TrackView> getTrack(@PathVariable Long trackId) {
     return ResponseEntity.ok(trackService.getTrack(trackId));
+  }
+
+  @PatchMapping("/{trackId}/budget")
+  ResponseEntity<TrackView> updateBudget(
+      @PathVariable Long trackId, @Valid @RequestBody UpdateTrackBudgetRequest request) {
+    return ResponseEntity.ok(
+        trackService.updateBudget(trackId, request.durationDays(), request.hoursPerWeek()));
   }
 
   /**

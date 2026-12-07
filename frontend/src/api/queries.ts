@@ -54,10 +54,24 @@ export function useTopic(trackId: number, topicId: number | null) {
 export function useCreateTrack() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ goal, level }: { goal: string; level: string }) => api.createTrack(goal, level),
+    mutationFn: (input: { goal: string; level: string; durationDays?: number; hoursPerWeek?: number }) =>
+      api.createTrack(input),
     onSuccess: (track) => {
       qc.setQueryData(keys.track(track.id), track);
       void qc.invalidateQueries({ queryKey: keys.tracks });
+    },
+  });
+}
+
+export function useUpdateTrackBudget(trackId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { durationDays: number; hoursPerWeek: number }) =>
+      api.updateTrackBudget(trackId, input),
+    onSuccess: (track) => {
+      qc.setQueryData(keys.track(trackId), track);
+      void qc.invalidateQueries({ queryKey: keys.tracks });
+      void qc.invalidateQueries({ queryKey: ["topic", trackId] });
     },
   });
 }

@@ -36,8 +36,8 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 class EnrichmentJobPollerTest {
 
   @Test
-  void pollsMostRecentlyRequestedFirstWithoutInterruptingInFlightJob() throws Exception {
-    Deque<ClaimedJob> lifoStack = new ArrayDeque<>();
+  void pollsInFifoOrderWithoutInterruptingInFlightJob() throws Exception {
+    Deque<ClaimedJob> fifoQueue = new ArrayDeque<>();
     AtomicInteger claimBatchCalls = new AtomicInteger();
 
     EnrichmentJobRepository jobRepository = mock(EnrichmentJobRepository.class);
@@ -47,9 +47,9 @@ class EnrichmentJobPollerTest {
               claimBatchCalls.incrementAndGet();
               int limit = inv.getArgument(0);
               List<ClaimedJob> claimed = new ArrayList<>();
-              synchronized (lifoStack) {
-                while (claimed.size() < limit && !lifoStack.isEmpty()) {
-                  claimed.add(lifoStack.pop());
+              synchronized (fifoQueue) {
+                while (claimed.size() < limit && !fifoQueue.isEmpty()) {
+                  claimed.add(fifoQueue.poll());
                 }
               }
               return claimed;
@@ -111,18 +111,18 @@ class EnrichmentJobPollerTest {
               1,
               false);
 
-      // Push job A and start it.
-      synchronized (lifoStack) {
-        lifoStack.push(job(1L, 101L));
+      // Enqueue job A and start it.
+      synchronized (fifoQueue) {
+        fifoQueue.offer(job(1L, 101L));
       }
       poller.poll();
       assertThat(aStarted.await(5, TimeUnit.SECONDS)).isTrue();
       assertThat(claimBatchCalls.get()).isEqualTo(1);
 
-      // While A is still running, push B then C and trigger poll() twice.
-      synchronized (lifoStack) {
-        lifoStack.push(job(2L, 102L));
-        lifoStack.push(job(3L, 103L));
+      // While A is still running, enqueue B then C and trigger poll() twice.
+      synchronized (fifoQueue) {
+        fifoQueue.offer(job(2L, 102L));
+        fifoQueue.offer(job(3L, 103L));
       }
       poller.poll();
       poller.poll();
@@ -138,17 +138,17 @@ class EnrichmentJobPollerTest {
       assertThat(aInterruptedDuringRun.get()).isFalse();
       assertThat(executionOrder).containsExactly(101L);
 
-      // Next poll claims C (last requested), not B.
+      // Next poll claims B (earliest queued), not C.
       currentTaskFinished.set(new CountDownLatch(1));
       poller.poll();
       assertThat(currentTaskFinished.get().await(5, TimeUnit.SECONDS)).isTrue();
-      assertThat(executionOrder).containsExactly(101L, 103L);
+      assertThat(executionOrder).containsExactly(101L, 102L);
 
-      // Final poll claims B.
+      // Final poll claims C.
       currentTaskFinished.set(new CountDownLatch(1));
       poller.poll();
       assertThat(currentTaskFinished.get().await(5, TimeUnit.SECONDS)).isTrue();
-      assertThat(executionOrder).containsExactly(101L, 103L, 102L);
+      assertThat(executionOrder).containsExactly(101L, 102L, 103L);
     } finally {
       delegateExecutor.shutdown();
     }

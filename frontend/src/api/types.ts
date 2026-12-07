@@ -11,6 +11,9 @@ export interface TrackSummary {
   id: number;
   goal: string;
   level: string;
+  durationDays: number | null;
+  hoursPerWeek: number | null;
+  targetMinutes: number | null;
   createdAt: string;
 }
 
@@ -20,6 +23,12 @@ export interface TopicNode {
   isCore: boolean;
   expansionStatus: ExpansionStatus;
   enrichmentStatus: EnrichmentStatus;
+  allocatedMinutes: number | null;
+  originalAllocatedMinutes: number | null;
+  startDay: number | null;
+  endDay: number | null;
+  sharedReference: boolean;
+  budgetOwnerLabel: string | null;
   children: TopicNode[];
 }
 
@@ -27,6 +36,10 @@ export interface Track {
   id: number;
   goal: string;
   level: string;
+  durationDays: number | null;
+  hoursPerWeek: number | null;
+  targetMinutes: number | null;
+  plannedMinutes: number | null;
   roots: TopicNode[];
   enrichmentQueued: boolean;
 }
@@ -58,6 +71,15 @@ export interface TopicDetail {
   searchedAt: string | null;
   /** A search for this topic is queued or running, e.g. an automatic retry after a failure. */
   searchQueued: boolean;
+  allocatedMinutes: number | null;
+  originalAllocatedMinutes: number | null;
+  startDay: number | null;
+  endDay: number | null;
+  budgetOwnerLabel: string | null;
+  trackDurationDays: number | null;
+  trackHoursPerWeek: number | null;
+  trackTargetMinutes: number | null;
+  trackPlannedMinutes: number | null;
   resources: ResourceDetail[];
   concepts: Concept[];
 }

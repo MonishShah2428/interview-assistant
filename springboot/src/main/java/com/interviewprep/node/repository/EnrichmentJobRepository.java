@@ -20,20 +20,20 @@ public interface EnrichmentJobRepository extends JpaRepository<EnrichmentJob, Lo
   }
 
   /**
-   * Atomic claim-and-read in one round trip: pick due rows in LIFO stack order ({@code created_at
-   * DESC, id DESC}) with {@code FOR UPDATE SKIP LOCKED} in a {@code MATERIALIZED} CTE, then {@code
+   * Atomic claim-and-read in one round trip: pick due rows in FIFO queue order ({@code run_after
+   * ASC, id ASC}) with {@code FOR UPDATE SKIP LOCKED} in a {@code MATERIALIZED} CTE, then {@code
    * UPDATE ... FROM picked RETURNING ...}. Not {@code WHERE id IN (SELECT ... LIMIT n FOR UPDATE
    * SKIP LOCKED)}: Postgres may evaluate that subquery more than once, claiming more than {@code n}
    * rows or none. Not {@code @Modifying} — that forces Hibernate's {@code executeUpdate()} path,
    * which expects an int, but this statement returns rows via {@code RETURNING}, so it needs the
    * normal result-list path a {@code SELECT} would use.
    *
-   * <p>{@code run_after <= clock_timestamp()} acts purely as the retry-backoff eligibility filter
-   * rather than the sort order, so an older failed retry coming due never jumps ahead of a more
-   * recently requested topic, and {@code id DESC} breaks ties deterministically. Uses {@code
-   * clock_timestamp()}, not {@code now()} — Postgres freezes {@code now()} at transaction start, so
-   * a long-lived transaction would compare {@code run_after} against a stale timestamp. {@code
-   * clock_timestamp()} re-evaluates on every call, which is what a polling claim actually needs.
+   * <p>{@code run_after ASC, id ASC} drains fresh jobs in arrival order while pushing failed
+   * retries (whose {@code run_after} moves forward by backoff) behind already-due jobs; {@code id
+   * ASC} breaks ties deterministically. Uses {@code clock_timestamp()}, not {@code now()} —
+   * Postgres freezes {@code now()} at transaction start, so a long-lived transaction would compare
+   * {@code run_after} against a stale timestamp. {@code clock_timestamp()} re-evaluates on every
+   * call, which is what a polling claim actually needs.
    */
   @Query(
       value =
@@ -43,7 +43,7 @@ public interface EnrichmentJobRepository extends JpaRepository<EnrichmentJob, Lo
             WHERE status IN ('pending', 'failed')
               AND attempts < :maxAttempts
               AND run_after <= clock_timestamp()
-            ORDER BY created_at DESC, id DESC
+            ORDER BY run_after ASC, id ASC
             LIMIT :batchSize
             FOR UPDATE SKIP LOCKED
           )
@@ -58,7 +58,7 @@ public interface EnrichmentJobRepository extends JpaRepository<EnrichmentJob, Lo
       @Param("batchSize") int batchSize, @Param("maxAttempts") int maxAttempts);
 
   /**
-   * Track-scoped variant of {@link #claimBatch}: claims LIFO jobs only for topics belonging to
+   * Track-scoped variant of {@link #claimBatch}: claims FIFO jobs only for topics belonging to
    * {@code trackIds} (the caller guarantees {@code trackIds} is non-empty). Used on Cloud Run under
    * request-based billing so only tracks with a live SSE client get claimed.
    */
@@ -72,7 +72,7 @@ public interface EnrichmentJobRepository extends JpaRepository<EnrichmentJob, Lo
               AND j.attempts < :maxAttempts
               AND j.run_after <= clock_timestamp()
               AND t.track_id IN (:trackIds)
-            ORDER BY j.created_at DESC, j.id DESC
+            ORDER BY j.run_after ASC, j.id ASC
             LIMIT :batchSize
             FOR UPDATE OF j SKIP LOCKED
           )

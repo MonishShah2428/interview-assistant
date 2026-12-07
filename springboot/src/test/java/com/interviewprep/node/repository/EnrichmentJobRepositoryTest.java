@@ -80,13 +80,13 @@ class EnrichmentJobRepositoryTest {
     entityManager
         .createNativeQuery(
             "UPDATE enrichment_job SET created_at = clock_timestamp() - interval '10 seconds',"
-                + " run_after = clock_timestamp() - interval '1 second' WHERE id = :a")
+                + " run_after = clock_timestamp() - interval '10 seconds' WHERE id = :a")
         .setParameter("a", jobA.getId())
         .executeUpdate();
     entityManager
         .createNativeQuery(
             "UPDATE enrichment_job SET created_at = clock_timestamp() - interval '5 seconds',"
-                + " run_after = clock_timestamp() - interval '1 second' WHERE id = :b")
+                + " run_after = clock_timestamp() - interval '5 seconds' WHERE id = :b")
         .setParameter("b", jobB.getId())
         .executeUpdate();
 
@@ -97,16 +97,16 @@ class EnrichmentJobRepositoryTest {
     entityManager.clear();
 
     assertThat(claimed).hasSize(1);
-    assertThat(claimed.get(0).getId()).isEqualTo(jobB.getId());
+    assertThat(claimed.get(0).getId()).isEqualTo(jobA.getId());
 
-    assertThat(enrichmentJobRepository.findById(jobB.getId()).orElseThrow().getStatus())
-        .isEqualTo(EnrichmentJobStatus.processing);
     assertThat(enrichmentJobRepository.findById(jobA.getId()).orElseThrow().getStatus())
+        .isEqualTo(EnrichmentJobStatus.processing);
+    assertThat(enrichmentJobRepository.findById(jobB.getId()).orElseThrow().getStatus())
         .isEqualTo(EnrichmentJobStatus.pending);
   }
 
   @Test
-  void claimBatchClaimsMostRecentlyRequestedFirstAndLeavesProcessingJobUntouched() {
+  void claimBatchClaimsEarliestDueFirstInFifoOrderAndLeavesProcessingJobUntouched() {
     entityManager
         .createNativeQuery(
             "UPDATE enrichment_job SET run_after = clock_timestamp() + interval '1 day'")
@@ -134,13 +134,13 @@ class EnrichmentJobRepositoryTest {
     entityManager
         .createNativeQuery(
             "UPDATE enrichment_job SET created_at = clock_timestamp() - interval '20 seconds',"
-                + " run_after = clock_timestamp() - interval '1 second' WHERE id = :b")
+                + " run_after = clock_timestamp() - interval '20 seconds' WHERE id = :b")
         .setParameter("b", jobB.getId())
         .executeUpdate();
     entityManager
         .createNativeQuery(
             "UPDATE enrichment_job SET created_at = clock_timestamp() - interval '10 seconds',"
-                + " run_after = clock_timestamp() - interval '1 second' WHERE id = :c")
+                + " run_after = clock_timestamp() - interval '10 seconds' WHERE id = :c")
         .setParameter("c", jobC.getId())
         .executeUpdate();
 
@@ -149,12 +149,12 @@ class EnrichmentJobRepositoryTest {
 
     assertThat(first)
         .extracting(EnrichmentJobRepository.ClaimedJob::getId)
-        .containsExactly(jobC.getId());
+        .containsExactly(jobB.getId());
     assertThat(enrichmentJobRepository.findById(jobA.getId()).orElseThrow().getStatus())
         .isEqualTo(EnrichmentJobStatus.processing);
-    assertThat(enrichmentJobRepository.findById(jobC.getId()).orElseThrow().getStatus())
-        .isEqualTo(EnrichmentJobStatus.processing);
     assertThat(enrichmentJobRepository.findById(jobB.getId()).orElseThrow().getStatus())
+        .isEqualTo(EnrichmentJobStatus.processing);
+    assertThat(enrichmentJobRepository.findById(jobC.getId()).orElseThrow().getStatus())
         .isEqualTo(EnrichmentJobStatus.pending);
 
     List<EnrichmentJobRepository.ClaimedJob> second = enrichmentJobRepository.claimBatch(1, 5);
@@ -162,13 +162,13 @@ class EnrichmentJobRepositoryTest {
 
     assertThat(second)
         .extracting(EnrichmentJobRepository.ClaimedJob::getId)
-        .containsExactly(jobB.getId());
-    assertThat(enrichmentJobRepository.findById(jobB.getId()).orElseThrow().getStatus())
+        .containsExactly(jobC.getId());
+    assertThat(enrichmentJobRepository.findById(jobC.getId()).orElseThrow().getStatus())
         .isEqualTo(EnrichmentJobStatus.processing);
   }
 
   @Test
-  void newerRequestIsClaimedAheadOfOlderDueRetry() {
+  void earlierRunAfterIsClaimedAheadOfLaterRetry() {
     entityManager
         .createNativeQuery(
             "UPDATE enrichment_job SET run_after = clock_timestamp() + interval '1 day'")
@@ -185,6 +185,7 @@ class EnrichmentJobRepositoryTest {
     EnrichmentJob freshJob =
         enrichmentJobRepository.saveAndFlush(new EnrichmentJob(freshTopic.getId()));
 
+    // Old job failed and had its run_after backed off to -1s; fresh job was due earlier at -30s.
     entityManager
         .createNativeQuery(
             "UPDATE enrichment_job SET status = 'failed', attempts = 1,"
@@ -213,7 +214,7 @@ class EnrichmentJobRepositoryTest {
   }
 
   @Test
-  void claimBatchForTracksClaimsOnlySubscribedTracksInLifoOrder() {
+  void claimBatchForTracksClaimsOnlySubscribedTracksInFifoOrder() {
     entityManager
         .createNativeQuery(
             "UPDATE enrichment_job SET run_after = clock_timestamp() + interval '1 day'")
@@ -242,19 +243,19 @@ class EnrichmentJobRepositoryTest {
     entityManager
         .createNativeQuery(
             "UPDATE enrichment_job SET created_at = clock_timestamp() - interval '30 seconds',"
-                + " run_after = clock_timestamp() - interval '1 second' WHERE id = :id")
+                + " run_after = clock_timestamp() - interval '30 seconds' WHERE id = :id")
         .setParameter("id", jobOld.getId())
         .executeUpdate();
     entityManager
         .createNativeQuery(
             "UPDATE enrichment_job SET created_at = clock_timestamp() - interval '20 seconds',"
-                + " run_after = clock_timestamp() - interval '1 second' WHERE id = :id")
+                + " run_after = clock_timestamp() - interval '20 seconds' WHERE id = :id")
         .setParameter("id", jobNew.getId())
         .executeUpdate();
     entityManager
         .createNativeQuery(
-            "UPDATE enrichment_job SET created_at = clock_timestamp() - interval '5 seconds',"
-                + " run_after = clock_timestamp() - interval '1 second' WHERE id = :id")
+            "UPDATE enrichment_job SET created_at = clock_timestamp() - interval '40 seconds',"
+                + " run_after = clock_timestamp() - interval '40 seconds' WHERE id = :id")
         .setParameter("id", jobOther.getId())
         .executeUpdate();
 
@@ -264,10 +265,10 @@ class EnrichmentJobRepositoryTest {
 
     assertThat(claimed)
         .extracting(EnrichmentJobRepository.ClaimedJob::getId)
-        .containsExactly(jobNew.getId());
+        .containsExactly(jobOld.getId());
     assertThat(enrichmentJobRepository.findById(jobOther.getId()).orElseThrow().getStatus())
         .isEqualTo(EnrichmentJobStatus.pending);
-    assertThat(enrichmentJobRepository.findById(jobOld.getId()).orElseThrow().getStatus())
+    assertThat(enrichmentJobRepository.findById(jobNew.getId()).orElseThrow().getStatus())
         .isEqualTo(EnrichmentJobStatus.pending);
   }
 

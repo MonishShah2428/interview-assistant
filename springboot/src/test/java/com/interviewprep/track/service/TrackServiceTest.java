@@ -12,11 +12,13 @@ import com.interviewprep.node.repository.TopicEdgeRepository;
 import com.interviewprep.node.repository.TopicRepository;
 import com.interviewprep.node.repository.TrackRepository;
 import com.interviewprep.node.service.llm.LabelNormalizer;
+import com.interviewprep.plan.StudyPlanAllocator;
 import com.interviewprep.track.service.dto.TopicNodeView;
 import com.interviewprep.track.service.dto.TrackView;
 import com.interviewprep.track.service.llm.DecomposedTopic;
 import com.interviewprep.track.service.llm.TrackDecomposer;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -41,6 +43,7 @@ class TrackServiceTest {
   @Autowired private TopicEdgeRepository topicEdgeRepository;
   @Autowired private EnrichmentJobRepository enrichmentJobRepository;
   @Autowired private LabelNormalizer labelNormalizer;
+  @Autowired private StudyPlanAllocator studyPlanAllocator;
   @Autowired private PlatformTransactionManager transactionManager;
 
   @Autowired
@@ -54,6 +57,7 @@ class TrackServiceTest {
         enrichmentJobRepository,
         stub,
         labelNormalizer,
+        studyPlanAllocator,
         transactionManager);
   }
 
@@ -63,7 +67,7 @@ class TrackServiceTest {
     // the deterministic LabelNormalizer doesn't merge synonyms, so a real pair like the spec's
     // "Data Structures" vs. "Data Structures & Algorithms" would NOT collapse here).
     TrackDecomposer stub =
-        (goal, level) ->
+        (goal, level, durationDays, hoursPerWeek, totalHours) ->
             List.of(
                 new DecomposedTopic("Data Structures"),
                 new DecomposedTopic("data structures!!"),
@@ -93,37 +97,98 @@ class TrackServiceTest {
   @Test
   void allRootsFromOneDecomposerCallArePersisted() {
     TrackDecomposer stub =
-        (goal, level) ->
+        (goal, level, durationDays, hoursPerWeek, totalHours) ->
             List.of(
-                new DecomposedTopic("Networking"),
-                new DecomposedTopic("Operating Systems"),
-                new DecomposedTopic("Databases"));
+                new DecomposedTopic("Networking", 3),
+                new DecomposedTopic("Operating Systems", 5),
+                new DecomposedTopic("Databases", 8));
 
     TrackView track =
         trackServiceWith(stub).createTrack("prep me for a networking-heavy SRE role", "mid");
 
     assertThat(track.id()).isNotNull();
+    assertThat(track.durationDays()).isEqualTo(Track.DEFAULT_DURATION_DAYS);
+    assertThat(track.hoursPerWeek()).isEqualTo(Track.DEFAULT_HOURS_PER_WEEK);
+    assertThat(track.targetMinutes()).isEqualTo(2400);
+    assertThat(track.plannedMinutes()).isEqualTo(2400);
     assertThat(track.roots()).hasSize(3);
     assertThat(topicRepository.findByTrackId(track.id())).hasSize(3);
     assertThat(track.roots()).allSatisfy(root -> assertThat(root.isCore()).isTrue());
 
     // Positions 0, 1, 2 in the decomposer's original order — not id order, not alphabetical.
     assertThat(topicRepository.findByTrackIdAndIsRootTrueOrderByPosition(track.id()))
-        .extracting("label", "position")
+        .extracting("label", "position", "weight")
         .containsExactly(
-            tuple("Networking", 0), tuple("Operating Systems", 1), tuple("Databases", 2));
+            tuple("Networking", 0, 3), tuple("Operating Systems", 1, 5), tuple("Databases", 2, 8));
+  }
+
+  @Test
+  void customTimelineAndBudgetUpdateRescaleWithoutRecallingLlm() {
+    AtomicInteger llmCalls = new AtomicInteger();
+    TrackDecomposer stub =
+        (goal, level, durationDays, hoursPerWeek, totalHours) -> {
+          llmCalls.incrementAndGet();
+          return List.of(
+              new DecomposedTopic("Data Structures", 8), new DecomposedTopic("System Design", 4));
+        };
+
+    TrackService service = trackServiceWith(stub);
+    TrackView created = service.createTrack("SDE II prep", "mid", 14, 10); // 20h = 1200m
+
+    assertThat(created.durationDays()).isEqualTo(14);
+    assertThat(created.hoursPerWeek()).isEqualTo(10);
+    assertThat(created.targetMinutes()).isEqualTo(1200);
+    assertThat(created.plannedMinutes()).isEqualTo(1200);
+    assertThat(created.roots().get(0).allocatedMinutes())
+        .isGreaterThan(created.roots().get(1).allocatedMinutes());
+
+    TrackView rescaled = service.updateBudget(created.id(), 28, 15); // 60h = 3600m
+
+    assertThat(llmCalls.get()).isEqualTo(1);
+    assertThat(rescaled.durationDays()).isEqualTo(28);
+    assertThat(rescaled.hoursPerWeek()).isEqualTo(15);
+    assertThat(rescaled.targetMinutes()).isEqualTo(3600);
+    assertThat(rescaled.plannedMinutes()).isEqualTo(3600);
+    assertThat(rescaled.roots().stream().mapToInt(TopicNodeView::allocatedMinutes).sum())
+        .isEqualTo(3600);
+  }
+
+  @Test
+  void legacyTrackWithNullTimelineReturnsNullBudgetFieldsUntilTimelineIsSet() {
+    Track legacy =
+        trackRepository.saveAndFlush(new Track(1L, "legacy track", "senior", null, null, null));
+    topicRepository.saveAndFlush(new Topic(legacy, "Architecture", "architecture", true, true, 0));
+
+    TrackView before = trackService.getTrack(legacy.getId());
+    assertThat(before.durationDays()).isNull();
+    assertThat(before.hoursPerWeek()).isNull();
+    assertThat(before.targetMinutes()).isNull();
+    assertThat(before.plannedMinutes()).isNull();
+    assertThat(before.roots().get(0).allocatedMinutes()).isNull();
+    assertThat(before.roots().get(0).startDay()).isNull();
+
+    TrackView after = trackService.updateBudget(legacy.getId(), 21, 10);
+    assertThat(after.durationDays()).isEqualTo(21);
+    assertThat(after.hoursPerWeek()).isEqualTo(10);
+    assertThat(after.targetMinutes()).isEqualTo(1800);
+    assertThat(after.roots().get(0).allocatedMinutes()).isEqualTo(1800);
+    assertThat(after.roots().get(0).startDay()).isEqualTo(1);
+    assertThat(after.roots().get(0).endDay()).isEqualTo(21);
   }
 
   @Test
   void getTrackReturnsChildrenNestedUnderTheirRoot() {
-    TrackDecomposer stub = (goal, level) -> List.of(new DecomposedTopic("Databases"));
+    TrackDecomposer stub =
+        (goal, level, durationDays, hoursPerWeek, totalHours) ->
+            List.of(new DecomposedTopic("Databases"));
     TrackView created = trackServiceWith(stub).createTrack("prep for a backend role", "mid");
     Long rootId = created.roots().get(0).id();
 
     Track trackRef = trackRepository.getReferenceById(created.id());
     Topic rootRef = topicRepository.getReferenceById(rootId);
     Topic child =
-        topicRepository.saveAndFlush(new Topic(trackRef, "Indexing", "indexing", true, false));
+        topicRepository.saveAndFlush(
+            new Topic(trackRef, "Indexing", "indexing", true, false, 0, 5, rootId));
     topicEdgeRepository.saveAndFlush(new TopicEdge(rootRef, child));
 
     TrackView tree = trackService.getTrack(created.id());
@@ -134,6 +199,7 @@ class TrackServiceTest {
     TopicNodeView root = tree.roots().get(0);
     assertThat(root.id()).isEqualTo(rootId);
     assertThat(root.children()).extracting("label").containsExactly("Indexing");
+    assertThat(root.children().get(0).allocatedMinutes()).isEqualTo(root.allocatedMinutes());
 
     enrichmentJobRepository.saveAndFlush(new EnrichmentJob(child.getId()));
     assertThat(trackService.getTrack(created.id()).enrichmentQueued()).isTrue();

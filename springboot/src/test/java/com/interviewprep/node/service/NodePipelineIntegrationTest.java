@@ -328,6 +328,10 @@ class NodePipelineIntegrationTest {
     assertThat(detail.enrichmentStatus()).isEqualTo(EnrichmentStatus.ready);
     assertThat(detail.isRoot()).isFalse();
     assertThat(detail.searchedAt()).isNotNull();
+    assertThat(detail.allocatedMinutes()).isPositive();
+    assertThat(detail.budgetOwnerLabel()).isEqualTo("System Design");
+    assertThat(detail.trackDurationDays()).isEqualTo(Track.DEFAULT_DURATION_DAYS);
+    assertThat(detail.trackHoursPerWeek()).isEqualTo(Track.DEFAULT_HOURS_PER_WEEK);
     assertThat(detail.resources()).hasSize(beforeRefresh + 1);
     assertThat(detail.resources()).extracting(ResourceDetailView::position).isSorted();
     assertThat(detail.concepts())
@@ -369,12 +373,53 @@ class NodePipelineIntegrationTest {
         .isEqualTo(EnrichmentStatus.ready);
     assertThat(resourceRepository.findByTopicId(rateLimitingId)).hasSize(resourcesBefore);
 
-    // ---- 5. read the full tree back through the real, unstubbed TrackService ----
+    // ---- 5. DAG reuse keeps original budgetOwnerTopicId and avoids double-counting ----
+    Topic databasesRoot =
+        topicRepository.saveAndFlush(new Topic(track, "Databases", "databases", true, true, 1));
+    TopicExpander dbExpanderStub =
+        (level, topicLabel, parentChainText, siblingLabelsText) ->
+            List.of(
+                new ProposedChild("Database Sharding", true, 6),
+                new ProposedChild("Query Indexing", true, 5));
+    ExpansionService dbExpansionService =
+        new ExpansionService(
+            topicRepository,
+            topicEdgeRepository,
+            resourceRepository,
+            trackRepository,
+            enrichmentJobRepository,
+            dbExpanderStub,
+            labelNormalizer,
+            parentChainResolver,
+            transactionManager);
+    dbExpansionService.expandTopic(track.getId(), databasesRoot.getId());
+
+    Topic sharding =
+        topicRepository
+            .findByTrackIdAndNormalizedLabel(track.getId(), "database sharding")
+            .orElseThrow();
+    assertThat(sharding.getBudgetOwnerTopicId()).isEqualTo(systemDesignRoot.getId());
+
+    // ---- 6. read the full tree back through the real, unstubbed TrackService ----
     TrackView tree = trackService.getTrack(track.getId());
 
-    assertThat(tree.roots()).hasSize(1);
-    TopicNodeView root = tree.roots().get(0);
-    assertThat(root.children()).hasSize(4);
+    assertThat(tree.roots()).hasSize(2);
+    TopicNodeView systemDesignView = tree.roots().get(0);
+    assertThat(systemDesignView.children()).hasSize(4);
+    assertThat(systemDesignView.children().stream().mapToInt(TopicNodeView::allocatedMinutes).sum())
+        .isEqualTo(systemDesignView.allocatedMinutes());
+
+    TopicNodeView databasesView = tree.roots().get(1);
+    TopicNodeView sharedSharding =
+        databasesView.children().stream()
+            .filter(c -> c.label().equals("Database Sharding"))
+            .findFirst()
+            .orElseThrow();
+    assertThat(sharedSharding.sharedReference()).isTrue();
+    assertThat(sharedSharding.allocatedMinutes()).isZero();
+    assertThat(sharedSharding.budgetOwnerLabel()).isEqualTo("System Design");
+    assertThat(tree.plannedMinutes())
+        .isEqualTo(systemDesignView.allocatedMinutes() + databasesView.allocatedMinutes());
 
     printTree(tree);
   }

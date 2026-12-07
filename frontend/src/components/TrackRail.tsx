@@ -3,6 +3,7 @@ import clsx from "clsx";
 import { ChevronRight, Plus } from "lucide-react";
 import type { TopicNode, Track } from "../api/types";
 import { Skeleton, StatusDot, topicDisplayStatus, type DisplayStatus } from "./ui";
+import { formatDuration } from "../lib/plan";
 
 interface Row {
   key: string;
@@ -20,6 +21,14 @@ const STATUS_WORDS: Record<DisplayStatus, string> = {
   ready: "resources ready",
   failed: "failed",
 };
+
+function railBudgetLabel(node: TopicNode, hasStudyPlan: boolean): string | null {
+  if (!hasStudyPlan) return null;
+  if (node.sharedReference) return "shared";
+  if (node.allocatedMinutes == null) return null;
+  if (node.allocatedMinutes === 0) return "deferred";
+  return formatDuration(node.allocatedMinutes);
+}
 
 function buildRows(roots: TopicNode[], openKeys: Set<string>): Row[] {
   const rows: Row[] = [];
@@ -149,6 +158,8 @@ export function TrackRail({
     event.preventDefault();
   };
 
+  const hasStudyPlan = track.targetMinutes != null;
+
   return (
     <div role="tree" aria-label="Topic map" className="py-2">
       {rows.map((row, index) => {
@@ -157,6 +168,7 @@ export function TrackRail({
         const status = topicDisplayStatus(row.isRoot, expanding ? "expanding" : node.expansionStatus, node.enrichmentStatus);
         const selected = node.id === selectedId;
         const canExpand = !expanding && (node.expansionStatus === "not_expanded" || node.expansionStatus === "failed");
+        const budgetLabel = railBudgetLabel(node, hasStudyPlan);
         return (
           <div key={row.key}>
             <div
@@ -168,7 +180,7 @@ export function TrackRail({
               aria-level={row.depth + 1}
               aria-selected={selected}
               aria-expanded={row.hasChildren ? row.isOpen : undefined}
-              aria-label={`${node.label}${node.isCore ? "" : ", optional"}${status ? `, ${STATUS_WORDS[status]}` : ""}`}
+              aria-label={`${node.label}${node.isCore ? "" : ", optional"}${budgetLabel ? `, ${budgetLabel}` : ""}${status ? `, ${STATUS_WORDS[status]}` : ""}`}
               tabIndex={row.key === activeKey ? 0 : -1}
               onKeyDown={(e) => onKeyDown(e, row, index)}
               onFocus={() => setFocusKey(row.key)}
@@ -212,6 +224,9 @@ export function TrackRail({
                 <span className={clsx(selected && "marker")}>{node.label}</span>
               </span>
               {!node.isCore && <span className="shrink-0 text-xs text-muted">optional</span>}
+              {budgetLabel && (
+                <span className="shrink-0 text-xs text-muted tabular-nums">{budgetLabel}</span>
+              )}
               {canExpand && (
                 <button
                   type="button"

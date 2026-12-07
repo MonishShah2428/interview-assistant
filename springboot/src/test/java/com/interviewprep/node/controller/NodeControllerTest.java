@@ -45,6 +45,15 @@ class NodeControllerTest {
                 EnrichmentStatus.ready,
                 null,
                 false,
+                240,
+                240,
+                1,
+                4,
+                "System Design",
+                28,
+                10,
+                2400,
+                2400,
                 List.of(
                     new ResourceDetailView(
                         10L,
@@ -61,6 +70,8 @@ class NodeControllerTest {
         .perform(get("/tracks/1/topics/2"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.enrichmentStatus").value("ready"))
+        .andExpect(jsonPath("$.allocatedMinutes").value(240))
+        .andExpect(jsonPath("$.budgetOwnerLabel").value("System Design"))
         .andExpect(jsonPath("$.resources[0].lane").value("read"))
         .andExpect(jsonPath("$.concepts[0].origin").value("upfront"));
   }

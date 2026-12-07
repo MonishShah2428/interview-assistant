@@ -20,6 +20,9 @@ import lombok.Getter;
 @Table(name = "track")
 public class Track {
 
+  public static final int DEFAULT_DURATION_DAYS = 28;
+  public static final int DEFAULT_HOURS_PER_WEEK = 10;
+
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
   private Long id;
@@ -36,16 +39,43 @@ public class Track {
   @Column(name = "source_jd", updatable = false)
   private String sourceJd;
 
+  /**
+   * Study timeline in days; nullable so pre-existing tracks created before timelines remain intact
+   * without fabricated budgets.
+   */
+  @Column(name = "duration_days")
+  private Integer durationDays;
+
+  /** Target study hours per week; nullable for legacy tracks. */
+  @Column(name = "hours_per_week")
+  private Integer hoursPerWeek;
+
   @Column(name = "created_at", nullable = false, updatable = false)
   private OffsetDateTime createdAt;
 
   Track() {}
 
   public Track(Long userId, String goal, String level, String sourceJd) {
+    this(userId, goal, level, sourceJd, DEFAULT_DURATION_DAYS, DEFAULT_HOURS_PER_WEEK);
+  }
+
+  public Track(
+      Long userId,
+      String goal,
+      String level,
+      String sourceJd,
+      Integer durationDays,
+      Integer hoursPerWeek) {
     this.userId = userId;
     this.goal = goal;
     this.level = level;
     this.sourceJd = sourceJd;
+    this.durationDays = durationDays;
+    this.hoursPerWeek = hoursPerWeek;
     this.createdAt = OffsetDateTime.now();
+  }
+
+  public boolean hasStudyPlan() {
+    return durationDays != null && hoursPerWeek != null;
   }
 }

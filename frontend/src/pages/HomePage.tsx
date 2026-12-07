@@ -5,6 +5,7 @@ import { CreateTrackForm } from "../components/CreateTrackForm";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { Skeleton } from "../components/ui";
 import { useSlowLoading } from "../hooks/useSlowLoading";
+import { formatDuration, formatTimeline } from "../lib/plan";
 import { relativeTime } from "../lib/time";
 
 export function HomePage() {
@@ -52,7 +53,11 @@ export function HomePage() {
                   >
                     <span className="font-serif text-lg font-semibold group-hover:text-mark">{t.goal}</span>
                     <span className="shrink-0 text-sm text-muted">
-                      <span className="capitalize">{t.level}</span>, created {relativeTime(t.createdAt)}
+                      <span className="capitalize">{t.level}</span>
+                      {t.targetMinutes != null && t.durationDays != null
+                        ? ` · ${formatDuration(t.targetMinutes)} over ${formatTimeline(t.durationDays)}`
+                        : " · no timeline set"}{" "}
+                      · created {relativeTime(t.createdAt)}
                     </span>
                   </Link>
                 </li>

@@ -9,18 +9,23 @@ import com.interviewprep.node.repository.TopicEdgeRepository;
 import com.interviewprep.node.repository.TopicRepository;
 import com.interviewprep.node.repository.TrackRepository;
 import com.interviewprep.node.service.llm.LabelNormalizer;
+import com.interviewprep.plan.StudyPlanAllocator;
+import com.interviewprep.plan.TopicAllocation;
+import com.interviewprep.plan.TrackPlan;
 import com.interviewprep.track.service.dto.TopicNodeView;
 import com.interviewprep.track.service.dto.TrackSummaryView;
 import com.interviewprep.track.service.dto.TrackView;
 import com.interviewprep.track.service.llm.DecomposedTopic;
 import com.interviewprep.track.service.llm.TrackDecomposer;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -40,6 +45,8 @@ public class TrackService {
 
   // No auth yet — single-user until real auth exists.
   private static final Long PLACEHOLDER_USER_ID = 1L;
+  private static final Comparator<Topic> CHILD_ORDER =
+      Comparator.comparingInt(Topic::getPosition).thenComparing(Topic::getId);
 
   private final TrackRepository trackRepository;
   private final TopicRepository topicRepository;
@@ -47,6 +54,7 @@ public class TrackService {
   private final EnrichmentJobRepository enrichmentJobRepository;
   private final TrackDecomposer trackDecomposer;
   private final LabelNormalizer labelNormalizer;
+  private final StudyPlanAllocator studyPlanAllocator;
   private final TransactionTemplate requiredTemplate;
 
   TrackService(
@@ -56,6 +64,7 @@ public class TrackService {
       EnrichmentJobRepository enrichmentJobRepository,
       TrackDecomposer trackDecomposer,
       LabelNormalizer labelNormalizer,
+      StudyPlanAllocator studyPlanAllocator,
       PlatformTransactionManager transactionManager) {
     this.trackRepository = trackRepository;
     this.topicRepository = topicRepository;
@@ -63,20 +72,47 @@ public class TrackService {
     this.enrichmentJobRepository = enrichmentJobRepository;
     this.trackDecomposer = trackDecomposer;
     this.labelNormalizer = labelNormalizer;
+    this.studyPlanAllocator = studyPlanAllocator;
     this.requiredTemplate = new TransactionTemplate(transactionManager);
   }
 
   public TrackView createTrack(String goal, String level) {
+    return createTrack(goal, level, null, null);
+  }
+
+  public TrackView createTrack(
+      String goal, String level, Integer durationDays, Integer hoursPerWeek) {
+    int resolvedDays = durationDays != null ? durationDays : Track.DEFAULT_DURATION_DAYS;
+    int resolvedHours = hoursPerWeek != null ? hoursPerWeek : Track.DEFAULT_HOURS_PER_WEEK;
+
     Track track =
         requiredTemplate.execute(
             status ->
-                trackRepository.saveAndFlush(new Track(PLACEHOLDER_USER_ID, goal, level, null)));
+                trackRepository.saveAndFlush(
+                    new Track(
+                        PLACEHOLDER_USER_ID, goal, level, null, resolvedDays, resolvedHours)));
 
-    List<DecomposedTopic> proposals = trackDecomposer.decompose(goal, level); // no transaction open
+    int totalHours =
+        Math.max(1, StudyPlanAllocator.targetMinutes(resolvedDays, resolvedHours) / 60);
+    List<DecomposedTopic> proposals = // no transaction open
+        trackDecomposer.decompose(goal, level, resolvedDays, resolvedHours, totalHours);
 
     List<Topic> roots = requiredTemplate.execute(status -> createRoots(track, proposals));
+    TrackPlan plan = studyPlanAllocator.allocate(track, roots);
 
-    return toTrackView(track, roots);
+    return toTrackView(track, roots, plan);
+  }
+
+  /** Rescales a track's study plan budget deterministically with no LLM call. */
+  public TrackView updateBudget(Long trackId, int durationDays, int hoursPerWeek) {
+    return requiredTemplate.execute(
+        status -> {
+          int updated = trackRepository.updateBudget(trackId, durationDays, hoursPerWeek);
+          if (updated == 0) {
+            throw new NoSuchElementException("track not found: " + trackId);
+          }
+          return buildTrackView(trackId);
+        });
   }
 
   /** Every track the (placeholder) user owns, newest first. */
@@ -87,7 +123,14 @@ public class TrackService {
                 .map(
                     t ->
                         new TrackSummaryView(
-                            t.getId(), t.getGoal(), t.getLevel(), t.getCreatedAt()))
+                            t.getId(),
+                            t.getGoal(),
+                            t.getLevel(),
+                            t.getDurationDays(),
+                            t.getHoursPerWeek(),
+                            StudyPlanAllocator.targetMinutes(
+                                t.getDurationDays(), t.getHoursPerWeek()),
+                            t.getCreatedAt()))
                 .toList());
   }
 
@@ -107,18 +150,27 @@ public class TrackService {
             .orElseThrow(() -> new NoSuchElementException("track not found: " + trackId));
 
     List<Topic> allTopics = topicRepository.findByTrackId(trackId);
+    TrackPlan plan = studyPlanAllocator.allocate(track, allTopics);
     Map<Long, List<Topic>> childrenByParentId = groupChildrenByParent(allTopics);
     List<Topic> roots = topicRepository.findByTrackIdAndIsRootTrueOrderByPosition(trackId);
 
     List<TopicNodeView> rootViews =
         roots.stream()
-            .map(root -> toTopicNodeView(root, childrenByParentId, new HashSet<>()))
+            .map(root -> toTopicNodeView(root, null, childrenByParentId, plan, new HashSet<>()))
             .toList();
     boolean enrichmentQueued =
         enrichmentJobRepository.hasLiveJobForTrack(trackId, EnrichmentJob.MAX_ATTEMPTS);
 
     return new TrackView(
-        track.getId(), track.getGoal(), track.getLevel(), rootViews, enrichmentQueued);
+        track.getId(),
+        track.getGoal(),
+        track.getLevel(),
+        plan.durationDays(),
+        plan.hoursPerWeek(),
+        plan.targetMinutes(),
+        plan.plannedMinutes(),
+        rootViews,
+        enrichmentQueued);
   }
 
   private Map<Long, List<Topic>> groupChildrenByParent(List<Topic> allTopics) {
@@ -130,11 +182,18 @@ public class TrackService {
     }
 
     Map<Long, List<Topic>> childrenByParentId = new HashMap<>();
-    for (TopicEdge edge : topicEdgeRepository.findByIdParentTopicIdIn(topicIds)) {
-      Topic child = topicsById.get(edge.getId().getChildTopicId());
-      childrenByParentId
-          .computeIfAbsent(edge.getId().getParentTopicId(), key -> new ArrayList<>())
-          .add(child);
+    if (!topicIds.isEmpty()) {
+      for (TopicEdge edge : topicEdgeRepository.findByIdParentTopicIdIn(topicIds)) {
+        Topic child = topicsById.get(edge.getId().getChildTopicId());
+        if (child != null) {
+          childrenByParentId
+              .computeIfAbsent(edge.getId().getParentTopicId(), key -> new ArrayList<>())
+              .add(child);
+        }
+      }
+      for (List<Topic> children : childrenByParentId.values()) {
+        children.sort(CHILD_ORDER);
+      }
     }
     return childrenByParentId;
   }
@@ -145,32 +204,25 @@ public class TrackService {
   // normalizes to an existing ancestor's label, which resolveTopicWithResources would reuse rather
   // than reject) must stop recursing instead of overflowing the stack.
   private TopicNodeView toTopicNodeView(
-      Topic topic, Map<Long, List<Topic>> childrenByParentId, Set<Long> pathVisited) {
+      Topic topic,
+      Long parentId,
+      Map<Long, List<Topic>> childrenByParentId,
+      TrackPlan plan,
+      Set<Long> pathVisited) {
     if (!pathVisited.add(topic.getId())) {
-      return toTopicNodeView(topic, List.of());
+      return toTopicNodeView(topic, parentId, plan, List.of());
     }
     List<Topic> children = childrenByParentId.getOrDefault(topic.getId(), List.of());
     List<TopicNodeView> childViews =
         children.stream()
-            .map(child -> toTopicNodeView(child, childrenByParentId, new HashSet<>(pathVisited)))
+            .map(
+                child ->
+                    toTopicNodeView(
+                        child, topic.getId(), childrenByParentId, plan, new HashSet<>(pathVisited)))
             .toList();
-    return toTopicNodeView(topic, childViews);
+    return toTopicNodeView(topic, parentId, plan, childViews);
   }
 
-  /**
-   * One plain transaction, atomic across every root — a partial failure must never leave a track
-   * with three of six roots. Deduping happens here, in memory, before any insert: the decomposer
-   * can return "Data Structures" and "Data Structures & Algorithms" (or, after normalization, two
-   * labels that collapse to the same string) in the same response, and a {@code LinkedHashMap}
-   * keyed by normalized label collapses them while preserving the decomposer's order — a dedupe
-   * collapsing two proposed roots into one is expected and fine, not an error to assert against.
-   *
-   * <p>Unlike {@code ExpansionService}'s createOrLink, this never needs insert-first/catch-the-
-   * violation handling: roots only ever get created once, by this one call, for a track that didn't
-   * exist a moment ago, so there's no other request that could be racing to create the same root —
-   * the only way two roots could collide on {@code (track_id, normalized_label)} is within this
-   * exact batch, which the dedup above already prevents.
-   */
   private List<Topic> createRoots(Track track, List<DecomposedTopic> proposals) {
     Map<String, DecomposedTopic> deduped = new LinkedHashMap<>();
     for (DecomposedTopic proposal : proposals) {
@@ -184,42 +236,51 @@ public class TrackService {
     return roots;
   }
 
-  /**
-   * Persists one deduped root: is_root = true, no edge — roots have no parent, which is the whole
-   * reason this is a separate method from createOrLink rather than that method called with a null
-   * parent. Position is preserved so the decomposer's foundational-first ordering survives into
-   * storage instead of decaying to id/alphabetical order. Runs inside createRoots' single
-   * transaction, not its own — the dedup above already ran before any insert, so the unique
-   * constraint below is a backstop that should never actually fire, not an active catch loop; see
-   * this class's Javadoc for why REQUIRES_NEW/catch-and-continue was rejected here.
-   */
   private Topic createRoot(
       Track track, DecomposedTopic proposal, String normalizedLabel, int position) {
-    Topic created = new Topic(track, proposal.label(), normalizedLabel, true, true, position);
+    int weight = StudyPlanAllocator.clampWeight(proposal.weight());
+    Topic created =
+        new Topic(track, proposal.label(), normalizedLabel, true, true, position, weight, null);
     topicRepository.saveAndFlush(created); // force the constraint check now
     return created;
   }
 
-  private TrackView toTrackView(Track track, List<Topic> roots) {
+  private TrackView toTrackView(Track track, List<Topic> roots, TrackPlan plan) {
     return new TrackView(
         track.getId(),
         track.getGoal(),
         track.getLevel(),
-        roots.stream().map(this::toTopicNodeView).toList(),
+        plan.durationDays(),
+        plan.hoursPerWeek(),
+        plan.targetMinutes(),
+        plan.plannedMinutes(),
+        roots.stream().map(root -> toTopicNodeView(root, null, plan, List.of())).toList(),
         false);
   }
 
-  private TopicNodeView toTopicNodeView(Topic topic) {
-    return toTopicNodeView(topic, List.of());
-  }
-
-  private TopicNodeView toTopicNodeView(Topic topic, List<TopicNodeView> children) {
+  private TopicNodeView toTopicNodeView(
+      Topic topic, Long parentId, TrackPlan plan, List<TopicNodeView> children) {
+    TopicAllocation alloc = plan.forTopic(topic.getId());
+    boolean sharedReference =
+        parentId != null && !Objects.equals(topic.getBudgetOwnerTopicId(), parentId);
+    Integer allocatedMinutes =
+        sharedReference ? (plan.hasStudyPlan() ? 0 : null) : alloc.allocatedMinutes();
+    Integer originalAllocatedMinutes =
+        sharedReference ? (plan.hasStudyPlan() ? 0 : null) : alloc.originalAllocatedMinutes();
+    Integer startDay = sharedReference ? null : alloc.startDay();
+    Integer endDay = sharedReference ? null : alloc.endDay();
     return new TopicNodeView(
         topic.getId(),
         topic.getLabel(),
         topic.isCore(),
         topic.getExpansionStatus(),
         topic.getEnrichmentStatus(),
+        allocatedMinutes,
+        originalAllocatedMinutes,
+        startDay,
+        endDay,
+        sharedReference,
+        alloc.budgetOwnerLabel(),
         children);
   }
 }
